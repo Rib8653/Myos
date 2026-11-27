@@ -3,19 +3,21 @@
 #include "fs.h"
 
 const app_t app_table[] = {
-    { "Program Manager", "PROGMAN.EXE", ICON_PROGMAN, "Start programs from program groups", progman_launch, true },
-    { "File Manager", "FILEMAN.EXE", ICON_FILEMAN, "Organise your files", filemgr_launch, true },
-    { "Control Panel", "CONTROL.EXE", ICON_CONTROL, "Colours, desktop, mouse and clock", control_launch, true },
+    { "Explorer",     "EXPLORER.EXE", ICON_EXPLORER, "Browse your files and folders",   explorer_launch, false },
+    { "Control Panel", "CONTROL.EXE", ICON_CONTROL,  "Display, mouse, clock and taskbar settings", control_launch, false },
+    { "Find",         "FIND.EXE",     ICON_FIND,     "Find files and folders",          find_launch,     false },
+    { "RibOS Help",   "HELP.EXE",     ICON_HELP,     "How to use RibOS",                help_launch,     true },
     { "Notepad",      "NOTEPAD.EXE",  ICON_NOTEPAD,  "Write and edit text files",       notepad_launch,  false },
     { "Paint",        "PAINT.EXE",    ICON_PAINT,    "Draw pictures in 16 colours",     paint_launch,    false },
     { "Calculator",   "CALC.EXE",     ICON_CALC,     "A pocket calculator",             calc_launch,     true },
     { "Clock",        "CLOCK.EXE",    ICON_CLOCK,    "Shows the time",                  clock_launch,    true },
-    { "Terminal",     "TERMINAL.EXE", ICON_TERMINAL, "Command prompt",                  terminal_launch, false },
+    { "Command Prompt", "TERMINAL.EXE", ICON_TERMINAL, "Type commands",                terminal_launch, false },
     { "Patience",     "PATIENCE.EXE", ICON_PATIENCE, "The classic solo card game",      patience_launch, true },
     { "Mines",        "MINES.EXE",    ICON_MINES,    "Find the mines without stepping on one", mines_launch, true },
     { "Reversi",      "REVERSI.EXE",  ICON_REVERSI,  "Play the classic disc game",      reversi_launch,  true },
     { "Network",      "NETWORK.EXE",  ICON_NETWORK,  "Network status and tools",        netapp_launch,   true },
-    { "System",       "SYSTEM.EXE",   ICON_SYSTEM,   "About this computer",             sysinfo_launch,  true },
+    { "System Information", "SYSTEM.EXE", ICON_SYSTEM, "About this computer",           sysinfo_launch,  true },
+    { "Welcome",      "WELCOME.EXE",  ICON_LOGO,     "Tips for getting started",        welcome_launch,  true },
 };
 const int app_count = ARRAY_SIZE(app_table);
 
@@ -40,7 +42,7 @@ window_t *app_run(const char *name, const char *arg)
         for (int i = 0; i < wm_count(); i++) {
             window_t *w = wm_get(i);
             if (w->app == a) {
-                wm_restore(w);
+                wm_switch_to(w);
                 return w;
             }
         }
@@ -52,14 +54,59 @@ window_t *app_run(const char *name, const char *arg)
     return w;
 }
 
-window_t *app_open_file(const char *filename)
+static const char *extension(const char *path)
 {
-    const char *ext = strrchr(filename, '.');
-    if (ext && !strcasecmp(ext, ".EXE"))
-        return app_run(filename, NULL);
-    if (ext && !strcasecmp(ext, ".PIC"))
-        return app_run("PAINT.EXE", filename);
-    return app_run("NOTEPAD.EXE", filename);
+    const char *base = fs_basename(path), *dot = strrchr(base, '.');
+    return dot ? dot : "";
+}
+
+window_t *app_open_file(const char *path)
+{
+    const char *ext = extension(path);
+    if (fs_is_dir(path))
+        return explorer_open(path);
+    if (!strcasecmp(ext, ".EXE"))
+        return app_run(fs_basename(path), NULL);
+    shell_note_document(path);
+    if (!strcasecmp(ext, ".PIC"))
+        return app_run("PAINT.EXE", path);
+    return app_run("NOTEPAD.EXE", path);
+}
+
+int app_file_icon(const char *path)
+{
+    const char *ext = extension(path);
+    if (!strcasecmp(ext, ".PIC"))
+        return ICON_PICTURE;
+    if (!strcasecmp(ext, ".EXE")) {
+        const app_t *a = app_find(fs_basename(path));
+        return a ? a->icon : ICON_APP;
+    }
+    if (!strcasecmp(ext, ".INI"))
+        return ICON_SETTINGS;
+    return ICON_FILE;
+}
+
+const char *app_file_type(const char *path)
+{
+    const char *ext = extension(path);
+    if (!strcasecmp(ext, ".TXT")) return "Text Document";
+    if (!strcasecmp(ext, ".PIC")) return "Paint Picture";
+    if (!strcasecmp(ext, ".EXE")) return "Application";
+    if (!strcasecmp(ext, ".INI")) return "Configuration Settings";
+    return "File";
+}
+
+/* folder windows show any change at once */
+void files_changed(void)
+{
+    wm_desktop_refresh();
+    for (int i = 0; i < wm_count(); i++) {
+        window_t *w = wm_get(i);
+        if (w->app && !strcmp(w->app->file, "EXPLORER.EXE") && w->on_command)
+            w->on_command(w, CMD_REFRESH);
+    }
+    wm_invalidate();
 }
 
 void format_size(uint32_t bytes, char *buf, size_t n)
@@ -70,6 +117,14 @@ void format_size(uint32_t bytes, char *buf, size_t n)
         ksnprintf(buf, n, "%u KB", (unsigned)(bytes / 1024));
     else
         ksnprintf(buf, n, "%u MB", (unsigned)(bytes / (1024 * 1024)));
+}
+
+void format_date(uint32_t secs, char *buf, size_t n)
+{
+    rtc_time_t t;
+    rtc_from_unix((uint64_t)secs + (int64_t)tz_minutes * 60, &t);
+    int h = t.hour % 12;
+    ksnprintf(buf, n, "%d/%d/%02d %d:%02d %s", t.month, t.day, t.year % 100, h ? h : 12, t.min, t.hour < 12 ? "AM" : "PM");
 }
 
 void format_uptime(uint32_t ms, char *buf, size_t n)

@@ -1,18 +1,19 @@
-# RibOS 3.1: an operating system written from scratch
+# RibOS 95: an operating system written from scratch
 
 RibOS is a small graphical operating system with its **own kernel, drivers,
 network stack, file system and windowing system**. Nothing comes from Linux
 or any other OS. It follows the path the early versions of Windows took:
-version 1.0 had tiled windows and an "Executive"; **version 3.1** has
-overlapping windows with a 3D look, Program Manager, File Manager, Control
-Panel and a couple of card and puzzle games.
+version 1.0 had tiled windows and an "Executive"; version 3.1 had
+overlapping windows and Program Manager; **RibOS 95** has a taskbar and a
+Start menu, Explorer, long file names, folders and a Trash, property sheets
+for its settings, wallpapers and screen savers.
 
 It runs on **arm64**, including as a bootable ISO for **UTM on Apple silicon
 Macs**, and on **32-bit x86 PCs**.
 
-![RibOS 3.1: Program Manager with the Main and Accessories groups](docs/desktop.png)
+![RibOS 95: the desktop, the taskbar and the Start menu](docs/desktop.png)
 
-![Patience, File Manager, Control Panel's colour schemes and Mines](docs/programs.png)
+![The Command Prompt, opened from Start > Run, pinging the gateway](docs/programs.png)
 
 This lives next to the Debian-based RibOS distribution in this repository
 but shares no code with it.
@@ -34,19 +35,24 @@ but shares no code with it.
   RTL8139 network cards, CMOS clock.
 * **Network stack**: Ethernet, ARP, IPv4, ICMP (ping, and it answers
   pings), UDP, a DHCP client and a DNS resolver.
-* **File system (RibFS)**: files live in memory and are saved to a RibFS
-  formatted disk after every change. RibOS only writes to disks that already
+* **File system (RibFS)**: files and folders with long names live in memory
+  and are saved to a RibFS formatted disk after every change; deleted files
+  wait in the Trash. RibOS only writes to disks that already
   carry the RibFS signature, so it never touches a disk with another OS on it.
-* **Window manager**: overlapping windows you move by the title bar and size
-  by the border (shown as an outline while you drag), a control-menu box,
-  minimize and maximize buttons, minimized programs as icons on the desktop,
-  menu bars, dialog boxes, a Task List, Cascade and Tile, colour schemes and
-  desktop patterns.
-* **Programs**: Program Manager (program groups), File Manager, Control Panel
-  (colours, desktop pattern, mouse, date and time, saved in `RIBOS.INI`),
-  Notepad, Paint (16 colours, saves `.PIC` files), Calculator, Clock (its
-  icon keeps ticking while minimized), Terminal, Network, System, and three
-  games: Patience (Klondike rules), Mines and Reversi.
+* **Window manager**: a taskbar with the Start menu (cascading submenus), a
+  button per window and a clock; overlapping windows with minimize, maximize
+  and close buttons, moved and sized as an outline; right-click menus;
+  desktop icons you can drag (onto the Trash, too); Alt+Tab; message boxes,
+  Run, Shut Down and an Open/Save file browser; colour schemes, patterns,
+  wallpapers and screen savers. Interface text uses a proportional font
+  made from DejaVu Sans by `tools/ttf2c.py`.
+* **Programs**: Explorer (Computer, folders, Control Panel, Trash; icons,
+  list and details views; cut, copy, paste, rename), Control Panel (Display,
+  Mouse, Date/Time with time zones, Taskbar, saved in `RIBOS.INI`), Find,
+  Help, Notepad, Paint (16 colours, saves `.pic` files), Calculator, Clock,
+  Command Prompt (with folders: DIR, CD, MD, RD), Network, System
+  Information, a Welcome screen, and three games: Patience (Klondike rules),
+  Mines and Reversi.
 
 ## The arm64 ISO (UTM on a Mac)
 

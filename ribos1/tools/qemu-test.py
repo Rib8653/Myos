@@ -253,8 +253,15 @@ class Qemu:
 # Boot, open the Terminal from Program Manager's Main group and use the network.
 DEFAULT_SCRIPT = """
 desktop
+wait 1
 shot 01-desktop
-dblclick 279 119
+key esc
+key ctrl-esc
+wait 1
+key r
+wait 1
+keys terminal
+key ret
 wait 1
 keys ipconfig
 key ret

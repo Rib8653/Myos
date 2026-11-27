@@ -16,11 +16,14 @@ extern const int app_count;
 
 const app_t *app_find(const char *name_or_file);
 window_t    *app_run(const char *name_or_file, const char *arg);
-window_t    *app_open_file(const char *filename);   /* by extension */
+window_t    *app_open_file(const char *path);       /* with the program for its type */
+int          app_file_icon(const char *path);
+const char  *app_file_type(const char *path);       /* "Text Document" */
 
-window_t *progman_launch(const char *arg);
-window_t *filemgr_launch(const char *arg);
+window_t *explorer_launch(const char *arg);
 window_t *control_launch(const char *arg);
+window_t *find_launch(const char *arg);
+window_t *help_launch(const char *arg);
 window_t *mines_launch(const char *arg);
 window_t *patience_launch(const char *arg);
 window_t *notepad_launch(const char *arg);
@@ -31,9 +34,19 @@ window_t *terminal_launch(const char *arg);
 window_t *reversi_launch(const char *arg);
 window_t *netapp_launch(const char *arg);
 window_t *sysinfo_launch(const char *arg);
+window_t *welcome_launch(const char *arg);
 
-void files_changed(void);         /* the set of files changed: refresh File Manager */
+/* Explorer: a folder window, or the two-pane view with the folder tree.
+ * Special places: "::Computer", "::Control Panel", "$Trash". */
+window_t *explorer_open(const char *path);
+window_t *explorer_explore(const char *path);
+
+void files_changed(void);         /* files changed: refresh the desktop and folder windows */
+#define CMD_REFRESH 0x7D00        /* what files_changed() sends folder windows */
+void shell_run(const char *command);
+void shell_note_document(const char *path);       /* for Start > Documents */
 
 /* text helpers shared by the programs */
 void format_size(uint32_t bytes, char *buf, size_t n);
 void format_uptime(uint32_t ms, char *buf, size_t n);
+void format_date(uint32_t unix_secs, char *buf, size_t n);   /* "11/27/26 3:05 PM" */

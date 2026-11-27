@@ -72,9 +72,7 @@ void kmain(void)
     splash_done();
 
     wm_init();
-    window_t *clock = app_run("CLOCK.EXE", NULL);
-    if (clock)
-        wm_minimize(clock);
-    app_run("PROGMAN.EXE", NULL);
+    if (show_welcome)
+        app_run("WELCOME.EXE", NULL);
     wm_run();
 }

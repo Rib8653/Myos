@@ -1,4 +1,4 @@
-/* RibOS - Terminal: a command prompt. */
+/* RibOS - Command Prompt: typed commands, a current folder, network tools. */
 #include "apps.h"
 #include "fs.h"
 #include "net.h"
@@ -14,6 +14,7 @@ typedef struct {
     int  scroll;                  /* visual rows scrolled back */
     char history[HISTORY][LINE_LEN - 8];
     int  nhistory, hpos;
+    char cwd[FS_PATH_MAX];        /* "" is C:\ */
 
     /* background job: ping / nslookup */
     enum { JOB_NONE, JOB_RESOLVE, JOB_PING } job;
@@ -24,6 +25,66 @@ typedef struct {
     uint16_t ping_id;
     uint32_t rtt_min, rtt_max, rtt_sum;
 } term_t;
+
+static void prompt_text(term_t *t, char *buf, size_t n)
+{
+    char shown[FS_PATH_MAX + 8];
+    fs_display_path(t->cwd, shown, sizeof shown);
+    ksnprintf(buf, n, "%s>%s", shown, t->input);
+}
+
+/* a name typed at the prompt, made into a path from the top folder:
+ * relative to the current folder, with "." and ".." worked out */
+static bool resolve(term_t *t, const char *arg, char *out)
+{
+    char full[FS_PATH_MAX * 2], tmp[FS_PATH_MAX];
+    const char *a = arg;
+    bool absolute = false;
+    if ((a[0] == 'c' || a[0] == 'C') && a[1] == ':') {
+        a += 2;
+        absolute = true;
+    }
+    if (a[0] == '\\' || a[0] == '/')
+        absolute = true;
+    if (absolute || !t->cwd[0])
+        strlcpy(full, a, sizeof full);
+    else
+        ksnprintf(full, sizeof full, "%s/%s", t->cwd, a);
+    char parts[16][FS_NAME_MAX + 1];
+    int n = 0;
+    for (char *p = full; *p;) {
+        while (*p == '/' || *p == '\\')
+            p++;
+        if (!*p)
+            break;
+        char *e = p;
+        while (*e && *e != '/' && *e != '\\')
+            e++;
+        int len = MIN((int)(e - p), FS_NAME_MAX);
+        char part[FS_NAME_MAX + 1];
+        memcpy(part, p, len);
+        part[len] = 0;
+        p = e;
+        if (!strcmp(part, "."))
+            continue;
+        if (!strcmp(part, "..")) {
+            if (n)
+                n--;
+            continue;
+        }
+        if (n == 16)
+            return false;
+        strlcpy(parts[n++], part, sizeof parts[0]);
+    }
+    tmp[0] = 0;
+    for (int i = 0; i < n; i++) {
+        if (i)
+            strlcat(tmp, "/", sizeof tmp);
+        strlcat(tmp, parts[i], sizeof tmp);
+    }
+    fs_normalize(tmp, out);
+    return true;
+}
 
 /* ---- output ---------------------------------------------------------------- */
 
@@ -72,9 +133,9 @@ static void paint(window_t *w)
 {
     term_t *t = w->data;
     int cols = MAX((w->cw - 8) / FONT_W, 1), vis = MAX((w->ch - 8) / FONT_H, 1);
-    char prompt[LINE_LEN + 8];
+    char prompt[LINE_LEN + FS_PATH_MAX];
     bool busy = t->job != JOB_NONE;
-    ksnprintf(prompt, sizeof prompt, "A:\\>%s", t->input);
+    prompt_text(t, prompt, sizeof prompt);
     int total = t->count + (busy ? 0 : 1);
     int row = vis - 1 + t->scroll;
     for (int i = total - 1; i >= 0 && row >= 0; i--) {
@@ -88,7 +149,7 @@ static void paint(window_t *w)
                 continue;
             int y = 4 + row * FONT_H;
             int start = r * cols, n = MAX(MIN(cols, len - start), 0);
-            gfx_text_n(4, y, s + start, n, is_prompt ? COL_WHITE : COL_LIGHTGRAY, COL_NONE);
+            gfx_mono_n(4, y, s + start, n, is_prompt ? COL_WHITE : COL_LIGHTGRAY, COL_NONE);
             if (is_prompt && r == nrows - 1 && w == wm_focused() && t->scroll == 0)
                 gfx_fill(4 + n * FONT_W, y + FONT_H - 3, FONT_W, 2, COL_WHITE);
         }
@@ -239,26 +300,44 @@ static void cmd_ipconfig(term_t *t, const char *arg)
     print(t, "   Packets  . . . . : %u received, %u sent", (unsigned)net_if->rx_packets, (unsigned)net_if->tx_packets);
 }
 
-static void cmd_dir(term_t *t)
+static void cmd_dir(term_t *t, const char *arg)
 {
-    print(t, " Directory of A:\\");
-    print(t, "");
-    for (int i = 0; i < app_count; i++)
-        print(t, "%-14s %8s   %s", app_table[i].file, "<PROG>", app_table[i].description);
-    for (int i = 0; i < fs_count(); i++) {
-        file_t *f = fs_get(i);
-        print(t, "%-14s %8u", f->name, (unsigned)f->size);
+    char dir[FS_PATH_MAX], shown[FS_PATH_MAX + 8];
+    if (!resolve(t, arg, dir) || !fs_is_dir(dir)) {
+        print(t, "File not found");
+        return;
     }
-    char used[24];
-    format_size(fs_bytes_used(), used, sizeof used);
-    print(t, "%10d file(s), %s used", fs_count(), used);
-    print(t, "Disk: %s", fs_disk_status());
+    fs_display_path(dir, shown, sizeof shown);
+    print(t, " Volume in drive C is RIBOS");
+    print(t, " Directory of %s", shown);
+    print(t, "");
+    file_t *list[FS_MAX_FILES];
+    int n = fs_list(dir, list, FS_MAX_FILES, false), files = 0, dirs = 0;
+    uint32_t bytes = 0;
+    for (int i = 0; i < n; i++) {
+        file_t *f = list[i];
+        char date[32];
+        format_date(f->mtime, date, sizeof date);
+        if (f->dir) {
+            print(t, "%-18s   <DIR>         %s", date, fs_basename(f->name));
+            dirs++;
+        } else {
+            print(t, "%-18s %13u   %s", date, (unsigned)f->size, fs_basename(f->name));
+            files++;
+            bytes += f->size;
+        }
+    }
+    char free_s[24];
+    format_size(fs_bytes_total() - fs_bytes_used(), free_s, sizeof free_s);
+    print(t, "%16d file(s) %13u bytes", files, (unsigned)bytes);
+    print(t, "%16d dir(s)  %13s free", dirs, free_s);
 }
 
 static void cmd_type(term_t *t, const char *name)
 {
-    file_t *f = fs_find(name);
-    if (!f) {
+    char path[FS_PATH_MAX];
+    file_t *f = resolve(t, name, path) ? fs_find(path) : NULL;
+    if (!f || f->dir) {
         print(t, "File not found: %s", name);
         return;
     }
@@ -289,13 +368,17 @@ static void cmd_help(term_t *t)
 {
     static const char *const help[] = {
         "CLS                  Clear the screen",
-        "DIR                  List programs and files",
+        "DIR [folder]         List the files in a folder",
+        "CD folder            Change folder (CD .. goes up)",
+        "MD folder            Make a folder",
+        "RD folder            Remove an empty folder",
         "TYPE file            Show a text file",
         "COPY from to         Copy a file",
-        "REN old new          Rename a file",
+        "REN old new          Rename a file or folder",
         "DEL file             Delete a file",
+        "                     (put names with spaces in \"quotes\")",
         "ECHO text [> file]   Print text, or write it to a file",
-        "START program        Start a program (NOTEPAD, PAINT, ...)",
+        "START program|file   Start a program (NOTEPAD, PAINT, ...) or open a file",
         "MEM                  Memory usage",
         "DEVICES              List hardware devices",
         "DISKS                List disks",
@@ -358,9 +441,15 @@ static void execute(window_t *w, char *cmdline)
                 *--e = 0;
             break;
         }
-        argv[argc++] = p;
-        while (*p && !isspace(*p))
-            p++;
+        if (*p == '"') {                    /* "a name with spaces" */
+            argv[argc++] = ++p;
+            while (*p && *p != '"')
+                p++;
+        } else {
+            argv[argc++] = p;
+            while (*p && !isspace(*p))
+                p++;
+        }
         if (*p)
             *p++ = 0;
     }
@@ -376,28 +465,76 @@ static void execute(window_t *w, char *cmdline)
     } else if (!strcasecmp(c, "ver")) {
         print(t, "RibOS Version " RIBOS_VERSION " for %s", arch_name());
     } else if (!strcasecmp(c, "dir") || !strcasecmp(c, "ls")) {
-        cmd_dir(t);
+        cmd_dir(t, a1);
+    } else if (!strcasecmp(c, "cd") || !strcasecmp(c, "chdir") || !strncasecmp(c, "cd\\", 3) || !strcasecmp(c, "cd..")) {
+        const char *target = !strcasecmp(c, "cd..") ? ".." : !strncasecmp(c, "cd\\", 3) ? c + 2 : a1;
+        char path[FS_PATH_MAX], shown[FS_PATH_MAX + 8];
+        if (!target[0]) {
+            fs_display_path(t->cwd, shown, sizeof shown);
+            print(t, "%s", shown);
+        } else if (!resolve(t, target, path) || !fs_is_dir(path) || path[0] == '$') {
+            print(t, "Invalid directory");
+        } else {
+            file_t *f = fs_find(path);
+            strlcpy(t->cwd, f ? f->name : "", sizeof t->cwd);
+        }
+    } else if (!strcasecmp(c, "md") || !strcasecmp(c, "mkdir")) {
+        char path[FS_PATH_MAX];
+        if (argc < 2) print(t, "Usage: MD folder");
+        else if (!resolve(t, a1, path) || fs_find(path) || !fs_mkdir(path)) print(t, "Unable to create directory");
+        files_changed();
+    } else if (!strcasecmp(c, "rd") || !strcasecmp(c, "rmdir")) {
+        char path[FS_PATH_MAX];
+        file_t *list[2];
+        if (argc < 2) print(t, "Usage: RD folder");
+        else if (!resolve(t, a1, path) || !fs_is_dir(path) || !path[0]) print(t, "Invalid path");
+        else if (fs_list(path, list, 2, true)) print(t, "The directory is not empty.");
+        else fs_delete(path);
+        files_changed();
     } else if (!strcasecmp(c, "type") || !strcasecmp(c, "cat")) {
         if (argc < 2) print(t, "Usage: TYPE file");
         else cmd_type(t, a1);
     } else if (!strcasecmp(c, "del") || !strcasecmp(c, "rm") || !strcasecmp(c, "erase")) {
+        char path[FS_PATH_MAX];
         if (argc < 2) print(t, "Usage: DEL file");
-        else if (!fs_delete(a1)) print(t, "File not found: %s", a1);
+        else if (!resolve(t, a1, path) || fs_is_dir(path) || !fs_delete(path)) print(t, "File not found");
         files_changed();
     } else if (!strcasecmp(c, "ren") || !strcasecmp(c, "rename") || !strcasecmp(c, "mv")) {
-        if (argc < 3) print(t, "Usage: REN old new");
-        else if (!fs_rename(a1, argv[2])) print(t, "Cannot rename %s to %s", a1, argv[2]);
+        char from[FS_PATH_MAX], to[FS_PATH_MAX], dir[FS_PATH_MAX];
+        if (argc < 3) {
+            print(t, "Usage: REN old new");
+        } else if (resolve(t, a1, from) && fs_find(from)) {
+            fs_dirname(from, dir);
+            fs_join(dir, argv[2], to);
+            if (!fs_valid_name(argv[2]) || !fs_rename(from, to))
+                print(t, "Duplicate file name or file not found");
+        } else {
+            print(t, "File not found");
+        }
         files_changed();
     } else if (!strcasecmp(c, "copy") || !strcasecmp(c, "cp")) {
-        file_t *f = argc >= 3 ? fs_find(a1) : NULL;
-        if (argc < 3) print(t, "Usage: COPY from to");
-        else if (!f) print(t, "File not found: %s", a1);
-        else if (!fs_write(argv[2], f->data, f->size)) print(t, "Cannot write %s", argv[2]);
-        else print(t, "        1 file(s) copied.");
+        char from[FS_PATH_MAX], to[FS_PATH_MAX];
+        file_t *f = argc >= 3 && resolve(t, a1, from) ? fs_find(from) : NULL;
+        if (argc < 3) {
+            print(t, "Usage: COPY from to");
+        } else if (!f || f->dir) {
+            print(t, "File not found - %s", a1);
+        } else {
+            resolve(t, argv[2], to);
+            if (fs_is_dir(to)) {                    /* into a folder */
+                char into[FS_PATH_MAX];
+                fs_join(to, fs_basename(from), into);
+                strlcpy(to, into, sizeof to);
+            }
+            if (!fs_write(to, f->data, f->size)) print(t, "Cannot write %s", argv[2]);
+            else print(t, "        1 file(s) copied.");
+        }
         files_changed();
     } else if (!strcasecmp(c, "echo")) {
         const char *text = echo_text ? echo_text : "";
-        if (redirect && *redirect) {
+        char target[FS_PATH_MAX];
+        if (redirect && *redirect && resolve(t, redirect, target)) {
+            redirect = target;
             file_t *f = append ? fs_find(redirect) : NULL;
             uint32_t old = f ? f->size : 0, n = strlen(text);
             char *buf = kmalloc(old + n + 2);
@@ -413,9 +550,11 @@ static void execute(window_t *w, char *cmdline)
             print(t, "%s", text);
         }
     } else if (!strcasecmp(c, "start") || !strcasecmp(c, "run")) {
+        char path[FS_PATH_MAX];
         if (argc < 2) print(t, "Usage: START program [file]");
-        else if (!app_run(a1, argc > 2 ? argv[2] : NULL) && !(fs_find(a1) && app_open_file(a1)))
-            print(t, "Bad command or file name: %s", a1);
+        else if (app_find(a1)) app_run(a1, argc > 2 && resolve(t, argv[2], path) ? path : NULL);
+        else if (resolve(t, a1, path) && fs_find(path)) app_open_file(path);
+        else print(t, "Bad command or file name: %s", a1);
     } else if (!strcasecmp(c, "mem")) {
         cmd_mem(t);
     } else if (!strcasecmp(c, "devices") || !strcasecmp(c, "pci") || !strcasecmp(c, "lspci")) {
@@ -477,7 +616,7 @@ static void execute(window_t *w, char *cmdline)
         }
     } else if (!strcasecmp(c, "time") || !strcasecmp(c, "date")) {
         rtc_time_t tm;
-        rtc_read(&tm);
+        local_time(&tm);
         print(t, "%s %d %s %d, %02d:%02d:%02d", rtc_day_names[tm.weekday], tm.day, rtc_month_names[tm.month - 1],
               tm.year, tm.hour, tm.min, tm.sec);
     } else if (!strcasecmp(c, "uptime")) {
@@ -510,7 +649,9 @@ static void key(window_t *w, int k, int mods)
             print(t, "^C");
             end_job(t);
         } else {
-            print(t, "A:\\>%s^C", t->input);
+            char p[LINE_LEN + FS_PATH_MAX];
+            prompt_text(t, p, sizeof p);
+            print(t, "%s^C", p);
             t->input[0] = 0;
         }
         return;
@@ -520,7 +661,9 @@ static void key(window_t *w, int k, int mods)
     if (t->job != JOB_NONE)
         return;
     if (k == KEY_ENTER) {
-        print(t, "A:\\>%s", t->input);
+        char p[LINE_LEN + FS_PATH_MAX];
+        prompt_text(t, p, sizeof p);
+        print(t, "%s", p);
         if (t->input[0]) {
             if (t->nhistory == HISTORY) {
                 memmove(t->history[0], t->history[1], sizeof t->history[0] * (HISTORY - 1));
@@ -559,7 +702,7 @@ static void destroy(window_t *w)
 
 window_t *terminal_launch(const char *arg)
 {
-    window_t *w = wm_create("Terminal", ICON_TERMINAL);
+    window_t *w = wm_create("Command Prompt", ICON_TERMINAL);
     if (!w)
         return NULL;
     term_t *t = kzalloc(sizeof *t);
@@ -570,7 +713,8 @@ window_t *terminal_launch(const char *arg)
     w->on_tick = tick;
     w->on_destroy = destroy;
     wm_set_client_size(w, 80 * FONT_W + 8, 24 * FONT_H + 8);
-    print(t, "RibOS Terminal, version " RIBOS_VERSION);
+    (void)arg;
+    print(t, "RibOS " RIBOS_VERSION " Command Prompt");
     print(t, "Type HELP for a list of commands.");
     print(t, "");
     return w;

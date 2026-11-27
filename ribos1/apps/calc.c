@@ -235,7 +235,7 @@ window_t *calc_launch(const char *arg)
     c->fresh = true;
     c->pressed = -1;
     w->data = c;
-    w->bg = theme.face;
+    w->bg = COL_FACE;
     w->resizable = false;
     w->no_maximize = true;
     w->on_paint = paint;

@@ -10,6 +10,7 @@ static volatile int mq_head, mq_tail;
 
 static char map_normal[128], map_shift[128];
 static bool shift_l, shift_r, ctrl_l, ctrl_r, alt_l, alt_r, caps, maps_ready;
+static bool gui_down, gui_used;       /* the Windows-logo (Command) keys */
 
 static void map_range(char *map, int start, const char *s)
 {
@@ -39,10 +40,17 @@ static void init_maps(void)
     maps_ready = true;
 }
 
+int input_mods(void)
+{
+    return ((shift_l || shift_r) ? MOD_SHIFT : 0) | ((ctrl_l || ctrl_r) ? MOD_CTRL : 0) |
+           ((alt_l || alt_r) ? MOD_ALT : 0);
+}
+
 static void push_key(int key)
 {
-    int mods = ((shift_l || shift_r) ? MOD_SHIFT : 0) | ((ctrl_l || ctrl_r) ? MOD_CTRL : 0) |
-               ((alt_l || alt_r) ? MOD_ALT : 0);
+    int mods = input_mods();
+    if (key != KEY_WIN)
+        gui_used |= gui_down;
     int next = (kq_head + 1) % KQUEUE;
     if (next == kq_tail)
         return;
@@ -61,6 +69,16 @@ void input_scancode(uint8_t sc, bool release, bool extended)
         case 0x1D: ctrl_r = !release; return;
         case 0x38: alt_r = !release; return;
         case 0x2A: case 0x36: return;          /* fake shifts */
+        case 0x5B: case 0x5C:                  /* the logo keys open the Start menu when */
+            if (!release) {                    /* pressed and let go on their own */
+                gui_down = true;
+                gui_used = false;
+            } else {
+                if (gui_down && !gui_used)
+                    push_key(KEY_WIN);
+                gui_down = false;
+            }
+            return;
         }
         if (release)
             return;
@@ -77,6 +95,7 @@ void input_scancode(uint8_t sc, bool release, bool extended)
         case 0x53: push_key(KEY_DELETE); break;
         case 0x1C: push_key(KEY_ENTER); break;
         case 0x35: push_key('/'); break;
+        case 0x5D: push_key(KEY_MENU); break;
         }
         return;
     }

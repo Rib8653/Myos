@@ -1,5 +1,6 @@
-/* RibOS - widgets in the 3D style: buttons, scroll bars, check boxes,
- * radio buttons, group boxes and list boxes. */
+/* RibOS - widgets in the 3D style of the mid-1990s: two-level bevels,
+ * buttons, check boxes, radio buttons, scroll bars, list boxes, edit
+ * fields, tabs, sliders and etched group boxes. */
 #include "gui.h"
 
 bool ui_hit(int px, int py, int x, int y, int w, int h)
@@ -7,99 +8,167 @@ bool ui_hit(int px, int py, int x, int y, int w, int h)
     return px >= x && px < x + w && py >= y && py < y + h;
 }
 
-void ui_bevel(int x, int y, int w, int h, bool raised)
+static void edges(int x, int y, int w, int h, uint32_t tl, uint32_t br)
 {
-    uint32_t tl = raised ? theme.light : theme.shadow, br = raised ? theme.shadow : theme.light;
-    gfx_hline(x, y, w, tl);
-    gfx_vline(x, y, h, tl);
+    gfx_hline(x, y, w - 1, tl);
+    gfx_vline(x, y, h - 1, tl);
     gfx_hline(x, y + h - 1, w, br);
     gfx_vline(x + w - 1, y, h, br);
+}
+
+/* raised: a button; sunken: an edit field or list */
+void ui_bevel(int x, int y, int w, int h, bool raised)
+{
     if (raised) {
-        gfx_hline(x + 1, y + 1, w - 2, tl);
-        gfx_vline(x + 1, y + 1, h - 2, tl);
-        gfx_hline(x + 1, y + h - 2, w - 2, br);
-        gfx_vline(x + w - 2, y + 1, h - 2, br);
+        edges(x, y, w, h, theme.hilight, theme.dark);
+        edges(x + 1, y + 1, w - 2, h - 2, theme.light, theme.shadow);
+    } else {
+        edges(x, y, w, h, theme.shadow, theme.hilight);
+        edges(x + 1, y + 1, w - 2, h - 2, theme.dark, theme.light);
+    }
+}
+
+void ui_bevel_thin(int x, int y, int w, int h, bool raised)
+{
+    if (raised)
+        edges(x, y, w, h, theme.hilight, theme.shadow);
+    else
+        edges(x, y, w, h, theme.shadow, theme.hilight);
+}
+
+/* the outside of a window or a pop-up menu */
+void ui_window_frame(int x, int y, int w, int h)
+{
+    edges(x, y, w, h, theme.light, theme.dark);
+    edges(x + 1, y + 1, w - 2, h - 2, theme.hilight, theme.shadow);
+}
+
+void ui_etched_hline(int x, int y, int w)
+{
+    gfx_hline(x, y, w, theme.shadow);
+    gfx_hline(x, y + 1, w, theme.hilight);
+}
+
+void ui_focus_rect(int x, int y, int w, int h)
+{
+    for (int i = 0; i < w; i += 2) {
+        gfx_pixel(x + i, y, COL_BLACK);
+        gfx_pixel(x + i, y + h - 1, COL_BLACK);
+    }
+    for (int j = 0; j < h; j += 2) {
+        gfx_pixel(x, y + j, COL_BLACK);
+        gfx_pixel(x + w - 1, y + j, COL_BLACK);
+    }
+}
+
+static void button_face(int x, int y, int w, int h, bool pressed, bool is_default)
+{
+    gfx_fill(x, y, w, h, theme.face);
+    if (is_default) {
+        gfx_rect(x, y, w, h, theme.dark);
+        x++, y++, w -= 2, h -= 2;
+    }
+    if (pressed) {
+        gfx_rect(x, y, w, h, theme.dark);
+        gfx_rect(x + 1, y + 1, w - 2, h - 2, theme.shadow);
+    } else {
+        ui_bevel(x, y, w, h, true);
     }
 }
 
 void ui_button(int x, int y, int w, int h, const char *label, bool pressed, bool is_default)
 {
-    /* black outline with clipped corners, then a raised (or pushed) face */
-    gfx_fill(x + 1, y + 1, w - 2, h - 2, theme.face);
-    gfx_hline(x + 1, y, w - 2, COL_BLACK);
-    gfx_hline(x + 1, y + h - 1, w - 2, COL_BLACK);
-    gfx_vline(x, y + 1, h - 2, COL_BLACK);
-    gfx_vline(x + w - 1, y + 1, h - 2, COL_BLACK);
-    int in = 1;
-    if (is_default) {
-        gfx_rect(x + 1, y + 1, w - 2, h - 2, COL_BLACK);
-        in = 2;
-    }
-    if (pressed) {
-        gfx_hline(x + in, y + in, w - 2 * in, theme.shadow);
-        gfx_vline(x + in, y + in, h - 2 * in, theme.shadow);
-    } else {
-        ui_bevel(x + in, y + in, w - 2 * in, h - 2 * in, true);
-    }
+    button_face(x, y, w, h, pressed, is_default);
     int off = pressed ? 1 : 0;
-    gfx_text_center(x + off, y + (h - FONT_H) / 2 + off, w, label, COL_BLACK, COL_NONE);
+    gfx_text_center(x + off, y + (h - FONT_H) / 2 + off, w, label, theme.button_text, COL_NONE);
 }
 
-static void arrow(int x, int y, int dir)    /* 0 up, 1 down */
+void ui_button_disabled(int x, int y, int w, int h, const char *label)
 {
-    int cx = x + SCROLLBAR_W / 2;
+    button_face(x, y, w, h, false, false);
+    gfx_text_center(x + 1, y + (h - FONT_H) / 2 + 1, w, label, theme.hilight, COL_NONE);
+    gfx_text_center(x, y + (h - FONT_H) / 2, w, label, theme.shadow, COL_NONE);
+}
+
+/* a toolbar button with a 16x16 icon */
+void ui_tool_button(int x, int y, int w, int h, int icon, bool pressed, bool down)
+{
+    if (down && !pressed) {
+        gfx_dither(x, y, w, h, theme.face, theme.hilight);
+        ui_bevel(x, y, w, h, false);
+    } else {
+        button_face(x, y, w, h, pressed || down, false);
+    }
+    int off = pressed || down ? 1 : 0;
+    icon_draw_small(icon, x + (w - 16) / 2 + off, y + (h - 16) / 2 + off);
+}
+
+static void arrow(int cx, int cy, int dir, uint32_t c)     /* 0 up 1 down 2 left 3 right */
+{
     for (int i = 0; i < 4; i++) {
-        int row = dir == 0 ? y + 6 + i : y + 9 - i;
-        gfx_hline(cx - i, row, 2 * i + 1, COL_BLACK);
+        switch (dir) {
+        case 0: gfx_hline(cx - i, cy - 2 + i, 2 * i + 1, c); break;
+        case 1: gfx_hline(cx - i, cy + 1 - i, 2 * i + 1, c); break;
+        case 2: gfx_vline(cx - 2 + i, cy - i, 2 * i + 1, c); break;
+        case 3: gfx_vline(cx + 1 - i, cy - i, 2 * i + 1, c); break;
+        }
     }
 }
 
-static void arrow_button(int x, int y, int dir)
+void ui_arrow(int cx, int cy, int dir, uint32_t c) { arrow(cx, cy, dir, c); }
+
+static void arrow_button(int x, int y, int dir, bool pressed)
 {
-    gfx_fill(x, y, SCROLLBAR_W, SCROLLBAR_W, theme.face);
-    gfx_rect(x, y, SCROLLBAR_W, SCROLLBAR_W, COL_BLACK);
-    ui_bevel(x + 1, y + 1, SCROLLBAR_W - 2, SCROLLBAR_W - 2, true);
-    arrow(x, y, dir);
+    button_face(x, y, SCROLLBAR_W, SCROLLBAR_W, pressed, false);
+    int off = pressed ? 1 : 0;
+    arrow(x + SCROLLBAR_W / 2 - 1 + off, y + SCROLLBAR_W / 2 - 1 + off, dir, theme.button_text);
 }
 
-static void thumb_geometry(int y, int h, int total, int visible, int pos, int *ty, int *th)
+static void thumb_geometry(int start, int len, int total, int visible, int pos, int *tp, int *tl)
 {
-    int track = h - 2 * SCROLLBAR_W;
-    *th = MIN(SCROLLBAR_W, track);
+    int track = len - 2 * SCROLLBAR_W;
     int range = total - visible;
-    *ty = y + SCROLLBAR_W + (range > 0 ? (track - *th) * MIN(pos, range) / range : 0);
+    *tl = total > 0 ? CLAMP(track * visible / total, 8, track) : track;
+    *tp = start + SCROLLBAR_W + (range > 0 ? (track - *tl) * CLAMP(pos, 0, range) / range : 0);
 }
 
 void ui_scrollbar(int x, int y, int h, int total, int visible, int pos)
 {
-    gfx_dither(x, y, SCROLLBAR_W, h, theme.face, COL_WHITE);
-    gfx_rect(x, y, SCROLLBAR_W, h, COL_BLACK);
-    arrow_button(x, y, 0);
-    arrow_button(x, y + h - SCROLLBAR_W, 1);
-    if (total > visible && h > 3 * SCROLLBAR_W) {
+    gfx_dither(x, y, SCROLLBAR_W, h, theme.face, theme.hilight);
+    arrow_button(x, y, 0, false);
+    arrow_button(x, y + h - SCROLLBAR_W, 1, false);
+    if (total > visible && h > 2 * SCROLLBAR_W + 8) {
         int ty, th;
         thumb_geometry(y, h, total, visible, pos, &ty, &th);
-        gfx_fill(x, ty, SCROLLBAR_W, th, theme.face);
-        gfx_rect(x, ty, SCROLLBAR_W, th, COL_BLACK);
-        ui_bevel(x + 1, ty + 1, SCROLLBAR_W - 2, th - 2, true);
+        button_face(x, ty, SCROLLBAR_W, th, false, false);
     }
 }
 
-int ui_scrollbar_click(int px, int py, int x, int y, int h, int total, int visible, int pos)
+void ui_hscrollbar(int x, int y, int w, int total, int visible, int pos)
 {
-    if (!ui_hit(px, py, x, y, SCROLLBAR_W, h))
-        return -1;
+    gfx_dither(x, y, w, SCROLLBAR_W, theme.face, theme.hilight);
+    arrow_button(x, y, 2, false);
+    arrow_button(x + w - SCROLLBAR_W, y, 3, false);
+    if (total > visible && w > 2 * SCROLLBAR_W + 8) {
+        int tx, tl;
+        thumb_geometry(x, w, total, visible, pos, &tx, &tl);
+        button_face(tx, y, tl, SCROLLBAR_W, false, false);
+    }
+}
+
+static int scroll_click(int p, int start, int len, int total, int visible, int pos)
+{
     int max = MAX(total - visible, 0);
-    if (py < y + SCROLLBAR_W)
+    if (p < start + SCROLLBAR_W)
         pos--;
-    else if (py >= y + h - SCROLLBAR_W)
+    else if (p >= start + len - SCROLLBAR_W)
         pos++;
     else {
-        int ty, th;
-        thumb_geometry(y, h, total, visible, pos, &ty, &th);
-        if (py < ty)
+        int tp, tl;
+        thumb_geometry(start, len, total, visible, pos, &tp, &tl);
+        if (p < tp)
             pos -= visible;
-        else if (py >= ty + th)
+        else if (p >= tp + tl)
             pos += visible;
         else
             return pos;
@@ -107,55 +176,100 @@ int ui_scrollbar_click(int px, int py, int x, int y, int h, int total, int visib
     return CLAMP(pos, 0, max);
 }
 
+int ui_scrollbar_click(int px, int py, int x, int y, int h, int total, int visible, int pos)
+{
+    if (!ui_hit(px, py, x, y, SCROLLBAR_W, h))
+        return -1;
+    return scroll_click(py, y, h, total, visible, pos);
+}
+
+int ui_hscrollbar_click(int px, int py, int x, int y, int w, int total, int visible, int pos)
+{
+    if (!ui_hit(px, py, x, y, w, SCROLLBAR_W))
+        return -1;
+    return scroll_click(px, x, w, total, visible, pos);
+}
+
+/* dragging the thumb: the position for pointer offset d along the track */
+int ui_scrollbar_drag(int d, int len, int total, int visible)
+{
+    int track = len - 2 * SCROLLBAR_W, tl = total > 0 ? CLAMP(track * visible / total, 8, track) : track;
+    int range = total - visible;
+    if (range <= 0 || track <= tl)
+        return 0;
+    return CLAMP(d * range / (track - tl), 0, range);
+}
+
 void ui_sunken(int x, int y, int w, int h, uint32_t fill)
 {
     gfx_fill(x, y, w, h, fill);
-    gfx_hline(x, y, w, theme.shadow);
-    gfx_vline(x, y, h, theme.shadow);
-    gfx_hline(x, y + h - 1, w, theme.light);
-    gfx_vline(x + w - 1, y, h, theme.light);
-    gfx_rect(x + 1, y + 1, w - 2, h - 2, COL_BLACK);
+    ui_bevel(x, y, w, h, false);
 }
 
 void ui_checkbox(int x, int y, const char *label, bool checked)
 {
-    gfx_fill(x, y + 2, 13, 13, COL_WHITE);
-    gfx_rect(x, y + 2, 13, 13, COL_BLACK);
-    if (checked) {
-        gfx_line(x + 2, y + 4, x + 10, y + 12, COL_BLACK);
-        gfx_line(x + 10, y + 4, x + 2, y + 12, COL_BLACK);
-    }
-    gfx_text(x + 20, y, label, COL_BLACK, COL_NONE);
+    ui_sunken(x, y + 2, 13, 13, theme.window);
+    if (checked)
+        for (int i = 0; i < 7; i++) {
+            int cy = y + 2 + (i < 3 ? 6 + i : 10 - (i - 2));
+            gfx_vline(x + 3 + i, cy - 1, 3, theme.window_text);
+        }
+    gfx_text(x + 19, y, label, theme.button_text, COL_NONE);
 }
 
 void ui_radio(int x, int y, const char *label, bool checked)
 {
-    gfx_fill_circle(x + 6, y + 8, 6, COL_WHITE);
-    gfx_circle(x + 6, y + 8, 6, COL_BLACK);
-    if (checked)
-        gfx_fill_circle(x + 6, y + 8, 3, COL_BLACK);
-    gfx_text(x + 20, y, label, COL_BLACK, COL_NONE);
+    /* a 12x12 circle: dark top-left arc, light bottom-right arc */
+    static const char *const ring[12] = {
+        "    SSSS    ", "  SSDDDDSS  ", " SDD    DDH ", " SD      LH ", "SD        LH", "SD        LH",
+        "SD        LH", "SD        LH", " SD      LH ", " HL      LH ", "  HHLLLLHH  ", "    HHHH    ",
+    };
+    for (int j = 0; j < 12; j++)
+        for (int i = 0; i < 12; i++) {
+            char c = ring[j][i];
+            uint32_t col = c == 'S' ? theme.shadow : c == 'D' ? theme.dark : c == 'H' ? theme.hilight
+                         : c == 'L' ? theme.light : 0;
+            if (c != ' ')
+                gfx_pixel(x + i, y + 3 + j, col);
+        }
+    for (int j = 2; j < 10; j++) {
+        int inset = (j == 2 || j == 9) ? 2 : (j == 3 || j == 8) ? 1 : 0;
+        gfx_hline(x + 2 + inset, y + 3 + j, 8 - 2 * inset, theme.window);
+    }
+    if (checked) {
+        gfx_fill(x + 4, y + 7, 4, 4, theme.window_text);
+        gfx_hline(x + 5, y + 6, 2, theme.window_text);
+        gfx_hline(x + 5, y + 11, 2, theme.window_text);
+    }
+    gfx_text(x + 19, y, label, theme.button_text, COL_NONE);
 }
 
 void ui_groupbox(int x, int y, int w, int h, const char *label)
 {
-    gfx_rect(x, y + 8, w, h - 8, COL_BLACK);
-    int lw = gfx_text_width(label);
-    uint32_t bg = gfx_get_pixel(x + 10, y);
-    gfx_fill(x + 8, y, lw + 8, FONT_H, bg);
-    gfx_text(x + 12, y, label, COL_BLACK, COL_NONE);
+    gfx_rect(x, y + 8, w - 1, h - 9, theme.shadow);
+    gfx_rect(x + 1, y + 9, w - 1, h - 9, theme.hilight);
+    if (label && *label) {
+        int lw = gfx_text_width(label);
+        uint32_t bg = gfx_get_pixel(x + 4, y + 2);
+        gfx_fill(x + 6, y, lw + 6, FONT_H, bg);
+        gfx_text(x + 9, y, label, theme.button_text, COL_NONE);
+    }
 }
+
+#define ROW_H (FONT_H + 2)
 
 void ui_list(int x, int y, int w, int h, const char *const *items, int count, int sel, int top)
 {
-    ui_sunken(x, y, w, h, COL_WHITE);
-    int rows = (h - 4) / (FONT_H + 2);
+    ui_sunken(x, y, w, h, theme.window);
+    int rows = (h - 4) / ROW_H;
     for (int r = 0; r < rows && top + r < count; r++) {
-        int i = top + r, ry = y + 2 + r * (FONT_H + 2);
+        int i = top + r, ry = y + 2 + r * ROW_H;
         bool on = i == sel;
+        int tw = MIN(gfx_text_width(items[i]) + 4, w - 8);
         if (on)
-            gfx_fill(x + 2, ry, w - 4, FONT_H + 2, theme.highlight);
-        gfx_text_n(x + 6, ry + 1, items[i], (w - 12) / FONT_W, on ? theme.highlight_text : COL_BLACK, COL_NONE);
+            gfx_fill(x + 3, ry, tw, ROW_H, theme.highlight);
+        gfx_text_n(x + 5, ry + 1, items[i], gfx_text_fit(items[i], w - 12), on ? theme.highlight_text : theme.window_text,
+                   COL_NONE);
     }
 }
 
@@ -163,29 +277,117 @@ int ui_list_hit(int px, int py, int x, int y, int w, int h, int count, int top)
 {
     if (!ui_hit(px, py, x + 2, y + 2, w - 4, h - 4))
         return -1;
-    int i = top + (py - y - 2) / (FONT_H + 2);
+    int i = top + (py - y - 2) / ROW_H;
     return i < count ? i : -1;
 }
 
+/* a single-line edit field; caret < 0 hides the caret */
+void ui_edit(int x, int y, int w, const char *text, int caret)
+{
+    ui_sunken(x, y, w, 22, theme.window);
+    int len = strlen(text), start = 0;
+    while (gfx_text_width(text + start) > w - 10 && start < len)
+        start++;
+    gfx_text(x + 4, y + 3, text + start, theme.window_text, COL_NONE);
+    if (caret >= 0) {
+        int cx = x + 4 + gfx_text_width_n(text + start, MAX(caret - start, 0));
+        gfx_vline(cx, y + 4, FONT_H - 2, theme.window_text);
+    }
+}
+
+/* a row of tabs along the top of a property sheet; the selected tab stands
+ * forward and joins the page below it */
+static int tab_w(const char *label) { return gfx_text_width(label) + 16; }
+
+void ui_tabs(int x, int y, int w, int h, const char *const *labels, int n, int sel)
+{
+    int page_y = y + 20;
+    gfx_fill(x, page_y, w, h - 20, theme.face);
+    edges(x, page_y, w, h - 20, theme.hilight, theme.dark);
+    edges(x + 1, page_y + 1, w - 2, h - 22, theme.light, theme.shadow);
+    int tx = x;
+    for (int i = 0; i < n; i++) {
+        int tw = tab_w(labels[i]);
+        bool on = i == sel;
+        int bx = on ? tx - 2 : tx, by = on ? y : y + 2, bw = on ? tw + 4 : tw, bh = on ? 21 : 18;
+        gfx_fill(bx, by, bw, bh, theme.face);
+        gfx_hline(bx + 2, by, bw - 4, theme.hilight);
+        gfx_vline(bx, by + 2, bh - 2, theme.hilight);
+        gfx_pixel(bx + 1, by + 1, theme.hilight);
+        gfx_vline(bx + bw - 1, by + 2, bh - 2, theme.dark);
+        gfx_vline(bx + bw - 2, by + 1, bh - 1, theme.shadow);
+        gfx_pixel(bx + bw - 2, by + 1, theme.dark);
+        if (on)
+            gfx_hline(bx + 1, page_y, bw - 2, theme.face);
+        gfx_text(tx + 8, by + 2, labels[i], theme.button_text, COL_NONE);
+        if (on)
+            ui_focus_rect(tx + 5, by + 3, tw - 10, FONT_H - 1);
+        tx += tw;
+    }
+}
+
+int ui_tab_hit(int px, int py, int x, int y, const char *const *labels, int n)
+{
+    if (py < y || py >= y + 20)
+        return -1;
+    int tx = x;
+    for (int i = 0; i < n; i++) {
+        int tw = tab_w(labels[i]);
+        if (px >= tx && px < tx + tw)
+            return i;
+        tx += tw;
+    }
+    return -1;
+}
+
+/* a horizontal slider ("trackbar") with tick marks */
+void ui_slider(int x, int y, int w, int min, int max, int value)
+{
+    ui_bevel(x, y + 8, w, 4, false);
+    for (int i = 0; i <= 10; i++)
+        gfx_vline(x + 5 + (w - 11) * i / 10, y + 24, 3, theme.button_text);
+    int tx = x + 5 + (w - 11) * (value - min) / MAX(max - min, 1) - 5;
+    gfx_fill(tx, y, 11, 16, theme.face);
+    edges(tx, y, 11, 16, theme.hilight, theme.dark);
+    edges(tx + 1, y + 1, 9, 14, theme.light, theme.shadow);
+    for (int i = 0; i < 5; i++) {               /* the pointed bottom */
+        gfx_hline(tx + i, y + 16 + i, 11 - 2 * i, theme.face);
+        gfx_pixel(tx + i, y + 16 + i, theme.hilight);
+        gfx_pixel(tx + 10 - i, y + 16 + i, theme.dark);
+    }
+}
+
+int ui_slider_value(int px, int x, int w, int min, int max)
+{
+    int v = min + (px - x - 5) * (max - min) / MAX(w - 11, 1);
+    return CLAMP(v, min, max);
+}
+
+/* a caption for a 32x32 icon, centred on cx and wrapped onto up to two
+ * lines; selected captions get the highlight colour and a focus rectangle */
 void ui_icon_label(int cx, int y, int max_w, const char *label, bool selected, uint32_t fg, uint32_t bg)
 {
-    int len = strlen(label), max_c = MAX(max_w / FONT_W, 1);
-    int split = len;
-    if (len > max_c) {                      /* break at the last space that fits */
+    int len = strlen(label), split = len;
+    if (gfx_text_width(label) > max_w) {
         split = -1;
-        for (int i = 0; i < len && i <= max_c; i++)
-            if (label[i] == ' ')
+        for (int i = 0; i < len; i++)
+            if (label[i] == ' ' && gfx_text_width_n(label, i) <= max_w)
                 split = i;
         if (split < 0)
-            split = max_c;
+            split = MAX(gfx_text_fit(label, max_w), 1);
     }
     const char *lines[2] = { label, label + split + (label[split] == ' ' ? 1 : 0) };
-    int lens[2] = { MIN(split, max_c), MIN((int)strlen(lines[1]), max_c) };
+    int lens[2] = { split, (int)strlen(lines[1]) };
     int n = split < len ? 2 : 1;
-    int w = MAX(lens[0], n > 1 ? lens[1] : 0) * FONT_W;
+    if (n == 2)
+        lens[1] = gfx_text_fit(lines[1], max_w);
+    int widths[2] = { gfx_text_width_n(lines[0], lens[0]), n == 2 ? gfx_text_width_n(lines[1], lens[1]) : 0 };
+    int w = MAX(widths[0], widths[1]);
     if (selected || bg != COL_NONE)
-        gfx_fill(cx - w / 2 - 2, y - 1, w + 4, n * FONT_H + 2, selected ? theme.highlight : bg);
+        gfx_fill(cx - w / 2 - 2, y, w + 4, n * 14 + 2, selected ? theme.highlight : bg);
     for (int i = 0; i < n; i++)
-        gfx_text_n(cx - lens[i] * FONT_W / 2, y + i * FONT_H, lines[i], lens[i],
-                   selected ? theme.highlight_text : fg, COL_NONE);
+        gfx_text_n(cx - widths[i] / 2, y - 2 + i * 14, lines[i], lens[i], selected ? theme.highlight_text : fg,
+                   COL_NONE);
+    if (selected)
+        ui_focus_rect(cx - w / 2 - 2, y, w + 4, n * 14 + 2);
 }

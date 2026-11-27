@@ -262,3 +262,11 @@ uint32_t rand32(void)
     x ^= x << 5;
     return rand_state = x;
 }
+
+size_t strlcat(char *dst, const char *src, size_t size)
+{
+    size_t n = strlen(dst);
+    if (n >= size)
+        return n + strlen(src);
+    return n + strlcpy(dst + n, src, size - n);
+}

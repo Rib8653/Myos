@@ -18,6 +18,7 @@ enum {
     KEY_PGUP, KEY_PGDN, KEY_INSERT, KEY_DELETE,
     KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6,
     KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12,
+    KEY_WIN, KEY_MENU,          /* the logo key (Command on a Mac) and the menu key */
 };
 #define MOD_SHIFT 1
 #define MOD_CTRL  2
@@ -29,6 +30,7 @@ typedef struct { int key; int mods; } key_event_t;
 void input_scancode(uint8_t code, bool release, bool extended);
 bool kbd_get(key_event_t *ev);
 bool kbd_pending(void);
+int  input_mods(void);          /* MOD_* keys held down right now */
 
 /* ---- mouse --------------------------------------------------------------------- */
 #define MOUSE_LEFT   1
@@ -66,6 +68,7 @@ void        hw_device_describe(int index, char *buf, size_t n);
 typedef struct { int sec, min, hour, day, month, year, weekday; } rtc_time_t;
 void rtc_read(rtc_time_t *t);
 void rtc_from_unix(uint64_t secs, rtc_time_t *t);
+uint64_t rtc_to_unix(const rtc_time_t *t);
 extern const char *const rtc_day_names[7];
 extern const char *const rtc_month_names[12];
 

@@ -118,7 +118,7 @@ static void counter(int x, int y, int value)
     char buf[8];
     ksnprintf(buf, sizeof buf, "%03d", CLAMP(value, -99, 999));
     gfx_fill(x, y, 3 * FONT_W + 8, FONT_H + 6, COL_BLACK);
-    gfx_text(x + 4, y + 3, buf, COL_LIGHTRED, COL_NONE);
+    gfx_mono(x + 4, y + 3, buf, COL_LIGHTRED, COL_NONE);
 }
 
 static void paint(window_t *w)
@@ -159,7 +159,7 @@ static void paint(window_t *w)
                 int n = around(g, r, c);
                 if (n) {
                     char s[2] = { '0' + n, 0 };
-                    gfx_text_bold(x + 6, y + 2, s, colors[n]);
+                    gfx_text_bold(x + (CELL - gfx_bold_width(s)) / 2, y + 2, s, colors[n]);
                 }
             }
         }
@@ -243,7 +243,7 @@ window_t *mines_launch(const char *arg)
     if (!w)
         return NULL;
     w->data = kzalloc(sizeof(mines_t));
-    w->bg = theme.face;
+    w->bg = COL_FACE;
     w->resizable = false;
     w->no_maximize = true;
     w->menus = menus;

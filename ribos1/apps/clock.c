@@ -33,29 +33,23 @@ static void face(int cx, int cy, int r, const rtc_time_t *t, bool small)
 static void paint(window_t *w)
 {
     rtc_time_t t;
-    rtc_read(&t);
+    local_time(&t);
     int r = MIN(w->cw, w->ch - 48) / 2 - 10;
     if (r > 12)
         face(w->cw / 2, (w->ch - 40) / 2, r, &t, false);
     char buf[48];
-    ksnprintf(buf, sizeof buf, "%02d:%02d:%02d", t.hour, t.min, t.sec);
+    int h12 = t.hour % 12;
+    ksnprintf(buf, sizeof buf, "%d:%02d:%02d %s", h12 ? h12 : 12, t.min, t.sec, t.hour < 12 ? "AM" : "PM");
     gfx_text_center(0, w->ch - 40, w->cw, buf, COL_BLACK, COL_NONE);
     ksnprintf(buf, sizeof buf, "%s %d %s %d", rtc_day_names[t.weekday], t.day, rtc_month_names[t.month - 1], t.year);
     gfx_text_center(0, w->ch - 22, w->cw, buf, COL_DARKGRAY, COL_NONE);
-}
-
-static void icon_paint(window_t *w, int x, int y)
-{
-    rtc_time_t t;
-    rtc_read(&t);
-    face(x + 16, y + 16, 15, &t, true);
 }
 
 static void tick(window_t *w)
 {
     clock_t_ *c = w->data;
     rtc_time_t t;
-    rtc_read(&t);
+    local_time(&t);
     if (t.sec != c->last_sec) {
         c->last_sec = t.sec;
         wm_invalidate();
@@ -72,7 +66,6 @@ window_t *clock_launch(const char *arg)
     w->data = kzalloc(sizeof(clock_t_));
     w->on_paint = paint;
     w->on_tick = tick;
-    w->on_icon_paint = icon_paint;
     w->on_destroy = destroy;
     wm_set_client_size(w, 240, 270);
     wm_move(w, scr_w - 280, 40);

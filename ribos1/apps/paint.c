@@ -29,14 +29,14 @@ typedef struct {
     int draw_color;
     int sx, sy, lx, ly;
     bool modified;
-    char filename[FS_NAME_MAX];
+    char filename[FS_PATH_MAX];
 } paint_t;
 
 static void update_title(window_t *w)
 {
     paint_t *p = w->data;
     char t[48];
-    ksnprintf(t, sizeof t, "Paint - %s%s", p->filename[0] ? p->filename : "(untitled)", p->modified ? " *" : "");
+    ksnprintf(t, sizeof t, "%s%s - Paint", p->filename[0] ? fs_basename(p->filename) : "Untitled", p->modified ? " *" : "");
     wm_set_title(w, t);
 }
 
@@ -284,12 +284,12 @@ static int palette_index(uint32_t c)
 static bool save(window_t *w, const char *name)
 {
     paint_t *p = w->data;
-    char norm[FS_NAME_MAX];
+    char norm[FS_PATH_MAX];
     fs_normalize(name, norm);
-    if (!strchr(norm, '.') && strlen(norm) + 4 < FS_NAME_MAX)
-        strcat(norm, ".PIC");
-    if (!fs_valid_name(norm)) {
-        wm_message("Save", "That is not a valid file name.");
+    if (!strchr(fs_basename(norm), '.') && strlen(norm) + 4 < FS_PATH_MAX)
+        strcat(norm, ".pic");
+    if (!fs_valid_name(fs_basename(norm))) {
+        wm_message_icon("Save As", "That is not a valid file name.", ICON_ERROR);
         return false;
     }
     uint8_t *buf = kmalloc(8 + PIC_W * PIC_H * 2);
@@ -331,7 +331,7 @@ static bool load(window_t *w, const char *name)
     paint_t *p = w->data;
     file_t *f = fs_find(name);
     if (!f || f->size < 8 || memcmp(f->data, "RPIC", 4)) {
-        wm_message("Open", "That file is not a RibOS picture.");
+        wm_message_icon("Open", "That file is not a RibOS picture.", ICON_WARNING);
         return false;
     }
     int fw = f->data[4] | f->data[5] << 8, fh = f->data[6] | f->data[7] << 8;
@@ -374,7 +374,11 @@ static void discard_cb(void *ctx, bool ok)
         p->filename[0] = 0;
         update_title(w);
     } else if (cmd == CMD_OPEN)
-        wm_prompt("Open", "Picture name:", "", open_cb, w);
+        {
+            char dir[FS_PATH_MAX];
+            fs_dirname(p->filename, dir);
+            wm_file_dialog(false, "Open", p->filename[0] ? dir : "Documents", "", open_cb, w);
+        }
 }
 
 static void command(window_t *w, int cmd)
@@ -397,7 +401,12 @@ static void command(window_t *w, int cmd)
         }
         /* fall through */
     case CMD_SAVEAS:
-        wm_prompt("Save As", "Picture name:", p->filename[0] ? p->filename : "PICTURE.PIC", saveas_cb, w);
+        {
+            char dir[FS_PATH_MAX];
+            fs_dirname(p->filename, dir);
+            wm_file_dialog(true, "Save As", p->filename[0] ? dir : "Documents",
+                           p->filename[0] ? fs_basename(p->filename) : "Untitled.pic", saveas_cb, w);
+        }
         break;
     case CMD_UNDO: {
         uint32_t *t = p->pix;

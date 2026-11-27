@@ -5,13 +5,14 @@
 enum { CMD_NEW = 1, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXIT, CMD_SELALL_DEL, CMD_TIME, CMD_WRAP, CMD_HELP };
 
 static const menu_item_t file_items[] = {
-    { "New", CMD_NEW }, { "Open...", CMD_OPEN }, { "Save", CMD_SAVE }, { "Save As...", CMD_SAVEAS },
+    { "New", CMD_NEW }, { "Open...", CMD_OPEN }, { "Save\tCtrl+S", CMD_SAVE }, { "Save As...", CMD_SAVEAS },
     { "-", 0 }, { "Exit", CMD_EXIT },
 };
 static const menu_item_t edit_items[] = {
-    { "Insert time/date", CMD_TIME }, { "Clear all", CMD_SELALL_DEL },
+    { "Time/Date\tF5", CMD_TIME }, { "-", 0 }, { "Clear All", CMD_SELALL_DEL },
 };
-static const menu_t menus[] = { MENU("File", file_items), MENU("Edit", edit_items) };
+static const menu_item_t help_items[] = { { "About Notepad", CMD_HELP } };
+static const menu_t menus[] = { MENU("File", file_items), MENU("Edit", edit_items), MENU("Help", help_items) };
 
 #define MAX_TEXT (64 * 1024)
 #define MARGIN 4
@@ -23,15 +24,16 @@ typedef struct {
     int top;             /* first visible line */
     int goal_col;
     bool modified;
-    char filename[FS_NAME_MAX];
+    char filename[FS_PATH_MAX];      /* the whole path */
     int pending;         /* command waiting for "save changes?" */
 } notepad_t;
 
 static void update_title(window_t *w)
 {
     notepad_t *n = w->data;
-    char t[48];
-    ksnprintf(t, sizeof t, "Notepad - %s%s", n->filename[0] ? n->filename : "(untitled)", n->modified ? " *" : "");
+    char t[80];
+    ksnprintf(t, sizeof t, "%s%s - Notepad", n->filename[0] ? fs_basename(n->filename) : "Untitled",
+              n->modified ? " *" : "");
     wm_set_title(w, t);
 }
 
@@ -124,7 +126,7 @@ static void paint(window_t *w)
     int cur_line = line_of(n, n->cursor), cur_col = n->cursor - line_start(n, n->cursor);
     for (int row = 0; row < vis && pos <= n->len; row++) {
         int end = line_end(n, pos);
-        gfx_text_n(MARGIN, MARGIN + row * FONT_H, n->text + pos, MIN(end - pos, cols), COL_BLACK, COL_NONE);
+        gfx_mono_n(MARGIN, MARGIN + row * FONT_H, n->text + pos, MIN(end - pos, cols), COL_BLACK, COL_NONE);
         if (n->top + row == cur_line && w == wm_focused()) {
             int cx = MARGIN + MIN(cur_col, cols) * FONT_W;
             gfx_fill(cx, MARGIN + row * FONT_H, 2, FONT_H, COL_BLACK);
@@ -162,6 +164,7 @@ static void key(window_t *w, int k, int mods)
     case KEY_DELETE: erase(w, n->cursor, 1); break;
     case KEY_ENTER: insert(w, "\n", 1); break;
     case KEY_TAB:   insert(w, "    ", 4); break;
+    case KEY_F5:    w->on_command(w, CMD_TIME); return;
     default:
         if ((mods & MOD_CTRL) && (k == 's' || k == 'S')) {
             w->on_command(w, CMD_SAVE);
@@ -202,18 +205,20 @@ static void mouse(window_t *w, int ev, int x, int y, int buttons)
 static bool save_as(window_t *w, const char *name)
 {
     notepad_t *n = w->data;
-    char norm[FS_NAME_MAX];
+    char norm[FS_PATH_MAX];
     fs_normalize(name, norm);
-    if (!strchr(norm, '.') && strlen(norm) + 4 < FS_NAME_MAX)
-        strcat(norm, ".TXT");
-    if (!fs_valid_name(norm)) {
-        wm_message("Save", "File names may use letters, digits and . _ - only (up to 31 characters).");
+    if (!strchr(fs_basename(norm), '.') && strlen(norm) + 4 < FS_PATH_MAX)
+        strcat(norm, ".txt");
+    if (!fs_valid_name(fs_basename(norm))) {
+        wm_message_icon("Save As", "A file name cannot contain any of these characters:\n\\ / : * ? \" < > |",
+                        ICON_ERROR);
         return false;
     }
     if (!fs_write(norm, n->text, n->len)) {
-        wm_message("Save", "The file could not be saved: the disk is full.");
+        wm_message_icon("Save As", "The file could not be saved: the disk is full.", ICON_ERROR);
         return false;
     }
+    shell_note_document(norm);
     strlcpy(n->filename, norm, sizeof n->filename);
     n->modified = false;
     update_title(w);
@@ -233,8 +238,8 @@ static void open_file(window_t *w, const char *name)
 {
     notepad_t *n = w->data;
     file_t *f = fs_find(name);
-    if (!f) {
-        wm_message("Open", "That file does not exist.");
+    if (!f || f->dir) {
+        wm_message_icon("Open", "That file does not exist.", ICON_WARNING);
         return;
     }
     set_text(n, (const char *)f->data, f->size);
@@ -258,7 +263,9 @@ static void do_pending(window_t *w)
         n->filename[0] = 0;
         update_title(w);
     } else if (cmd == CMD_OPEN) {
-        wm_prompt("Open", "File name:", "", open_cb, w);
+        char dir[FS_PATH_MAX];
+        fs_dirname(n->filename, dir);
+        wm_file_dialog(false, "Open", n->filename[0] ? dir : "Documents", "", open_cb, w);
     } else if (cmd == CMD_EXIT) {
         wm_destroy(w);
     }
@@ -282,8 +289,8 @@ static void maybe_save_then(window_t *w, int cmd)
         return;
     }
     char msg[120];
-    ksnprintf(msg, sizeof msg, "%s has unsaved changes. Continue without saving them?",
-              n->filename[0] ? n->filename : "This document");
+    ksnprintf(msg, sizeof msg, "The text in %s has changed. Continue without saving the changes?",
+              n->filename[0] ? fs_basename(n->filename) : "Untitled");
     wm_confirm("Notepad", msg, discard_cb, w);
 }
 
@@ -304,16 +311,26 @@ static void command(window_t *w, int cmd)
         /* fall through */
     case CMD_SAVEAS:
         n->pending = 0;
-        wm_prompt("Save As", "File name:", n->filename[0] ? n->filename : "UNTITLED.TXT", saveas_cb, w);
+        {
+            char dir[FS_PATH_MAX];
+            fs_dirname(n->filename, dir);
+            wm_file_dialog(true, "Save As", n->filename[0] ? dir : "Documents",
+                           n->filename[0] ? fs_basename(n->filename) : "Untitled.txt", saveas_cb, w);
+        }
         break;
     case CMD_TIME: {
         rtc_time_t t;
-        rtc_read(&t);
+        local_time(&t);
         char buf[40];
-        ksnprintf(buf, sizeof buf, "%02d:%02d %d %s %d", t.hour, t.min, t.day, rtc_month_names[t.month - 1], t.year);
+        int h = t.hour % 12;
+        ksnprintf(buf, sizeof buf, "%d:%02d %s %d/%d/%d", h ? h : 12, t.min, t.hour < 12 ? "AM" : "PM", t.month, t.day,
+                  t.year);
         insert(w, buf, strlen(buf));
         break;
     }
+    case CMD_HELP:
+        wm_message_icon("About Notepad", "Notepad\nA plain text editor for RibOS " RIBOS_VERSION ".", ICON_NOTEPAD);
+        break;
     case CMD_SELALL_DEL:
         erase(w, 0, n->len);
         n->top = 0;
@@ -356,9 +373,9 @@ window_t *notepad_launch(const char *arg)
         if (fs_find(arg)) {
             open_file(w, arg);
         } else {
-            char name[FS_NAME_MAX];
+            char name[FS_PATH_MAX];
             fs_normalize(arg, name);
-            if (fs_valid_name(name))
+            if (fs_valid_name(fs_basename(name)))
                 strlcpy(n->filename, name, sizeof n->filename);   /* a new file, saved on first Save */
         }
     }

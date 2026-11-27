@@ -8,7 +8,7 @@
 #include "arch.h"      /* arch/<arch>/include/arch.h */
 
 #define RIBOS_NAME    "RibOS"
-#define RIBOS_VERSION "3.1"
+#define RIBOS_VERSION "95"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -28,6 +28,7 @@ size_t strlen(const char *s);
 char  *strcpy(char *dst, const char *src);
 char  *strncpy(char *dst, const char *src, size_t n);
 size_t strlcpy(char *dst, const char *src, size_t size);
+size_t strlcat(char *dst, const char *src, size_t size);
 char  *strcat(char *dst, const char *src);
 int    strcmp(const char *a, const char *b);
 int    strncmp(const char *a, const char *b, size_t n);

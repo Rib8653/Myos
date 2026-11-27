@@ -64,7 +64,7 @@ static void paint(window_t *w)
     for (int i = 0; i < visible(w) && s->scroll + i < nrows; i++) {
         int r = s->scroll + i;
         int width = w->cw - SCROLLBAR_W - (i < 3 ? 60 : 16);   /* keep clear of the icon */
-        gfx_text_n(12, 8 + i * 18, rows[r], width / FONT_W, r == 0 ? COL_BLUE : COL_BLACK, COL_NONE);
+        gfx_text_n(12, 8 + i * 18, rows[r], gfx_text_fit(rows[r], width), r == 0 ? COL_BLUE : COL_BLACK, COL_NONE);
     }
     ui_scrollbar(w->cw - SCROLLBAR_W, -1, w->ch + 2, nrows, visible(w), s->scroll);
 }

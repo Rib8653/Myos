@@ -15,6 +15,8 @@ const uint32_t ega_palette[16] = {
 
 int scr_w, scr_h;
 static uint32_t *bb;                 /* back buffer */
+static uint32_t *tgt;                /* where drawing goes: bb, or an off-screen bitmap */
+static int tw, th;
 static uint8_t *fb;                  /* hardware framebuffer */
 static uint32_t fb_pitch, fb_bpp;
 static bool swap_rb;
@@ -45,6 +47,9 @@ bool gfx_init(void)
     if (!bb)
         return false;
     memset32(bb, COL_BLACK, scr_w * scr_h);
+    tgt = bb;
+    tw = scr_w;
+    th = scr_h;
     gfx_reset_view();
     ready = true;
     kprintf("gfx: %dx%d %ubpp, %s\n", scr_w, scr_h, (unsigned)fb_bpp, driver);
@@ -129,11 +134,35 @@ void gfx_set_view(int x, int y, int w, int h)
     vy = y;
     clip_x0 = MAX(x, 0);
     clip_y0 = MAX(y, 0);
-    clip_x1 = MIN(x + w, scr_w);
-    clip_y1 = MIN(y + h, scr_h);
+    clip_x1 = MIN(x + w, tw);
+    clip_y1 = MIN(y + h, th);
 }
 
-void gfx_reset_view(void) { gfx_set_view(0, 0, scr_w, scr_h); }
+void gfx_reset_view(void) { gfx_set_view(0, 0, tw, th); }
+
+static struct { int vx, vy, x0, y0, x1, y1; } saved_view;
+
+void gfx_offscreen_begin(uint32_t *buf, int w, int h)
+{
+    saved_view = (typeof(saved_view)){ vx, vy, clip_x0, clip_y0, clip_x1, clip_y1 };
+    tgt = buf;
+    tw = w;
+    th = h;
+    gfx_reset_view();
+}
+
+void gfx_offscreen_end(void)
+{
+    tgt = bb;
+    tw = scr_w;
+    th = scr_h;
+    vx = saved_view.vx;
+    vy = saved_view.vy;
+    clip_x0 = saved_view.x0;
+    clip_y0 = saved_view.y0;
+    clip_x1 = saved_view.x1;
+    clip_y1 = saved_view.y1;
+}
 
 /* ---- primitives ---------------------------------------------------------------- */
 
@@ -142,15 +171,15 @@ void gfx_pixel(int x, int y, uint32_t c)
     x += vx;
     y += vy;
     if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1)
-        bb[y * scr_w + x] = c;
+        tgt[y * tw + x] = c;
 }
 
 uint32_t gfx_get_pixel(int x, int y)
 {
     x += vx;
     y += vy;
-    if (x >= 0 && x < scr_w && y >= 0 && y < scr_h)
-        return bb[y * scr_w + x];
+    if (x >= 0 && x < tw && y >= 0 && y < th)
+        return tgt[y * tw + x];
     return 0;
 }
 
@@ -160,7 +189,7 @@ void gfx_fill(int x, int y, int w, int h, uint32_t c)
     int x1 = MIN(x + vx + w, clip_x1), y1 = MIN(y + vy + h, clip_y1);
     for (int row = y0; row < y1; row++)
         if (x1 > x0)
-            memset32(bb + row * scr_w + x0, c, x1 - x0);
+            memset32(tgt + row * tw + x0, c, x1 - x0);
 }
 
 void gfx_hline(int x, int y, int w, uint32_t c) { gfx_fill(x, y, w, 1, c); }
@@ -249,7 +278,7 @@ void gfx_invert(int x, int y, int w, int h)
     int x1 = MIN(x + vx + w, clip_x1), y1 = MIN(y + vy + h, clip_y1);
     for (int row = y0; row < y1; row++)
         for (int col = x0; col < x1; col++)
-            bb[row * scr_w + col] ^= 0xFFFFFF;
+            tgt[row * tw + col] ^= 0xFFFFFF;
 }
 
 void gfx_round_rect(int x, int y, int w, int h, uint32_t border, uint32_t fill)
@@ -282,7 +311,8 @@ void gfx_char(int x, int y, unsigned char ch, uint32_t fg, uint32_t bg)
     }
 }
 
-int gfx_text_n(int x, int y, const char *s, int n, uint32_t fg, uint32_t bg)
+/* the fixed-width VGA font: terminals and editors */
+int gfx_mono_n(int x, int y, const char *s, int n, uint32_t fg, uint32_t bg)
 {
     int i = 0;
     for (; i < n && s[i]; i++)
@@ -290,21 +320,151 @@ int gfx_text_n(int x, int y, const char *s, int n, uint32_t fg, uint32_t bg)
     return i * FONT_W;
 }
 
-int gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg) { return gfx_text_n(x, y, s, 0x7FFFFFFF, fg, bg); }
-int gfx_text_width(const char *s) { return (int)strlen(s) * FONT_W; }
+int gfx_mono(int x, int y, const char *s, uint32_t fg, uint32_t bg) { return gfx_mono_n(x, y, s, 0x7FFFFFFF, fg, bg); }
+
+/* the proportional interface font (font_ui.c); other characters fall back
+ * to the VGA font */
+static int glyph_adv(unsigned char ch, int bold)
+{
+    if (ch >= 32 && ch <= 126)
+        return font_ui[bold][ch - 32].adv;
+    return FONT_W;
+}
+
+static int ui_char(int x, int y, unsigned char ch, int bold, uint32_t fg, uint32_t bg)
+{
+    int adv = glyph_adv(ch, bold);
+    if (bg != COL_NONE)
+        gfx_fill(x, y, adv, FONT_H, bg);
+    if (ch < 32 || ch > 126) {
+        gfx_char(x, y, ch, fg, COL_NONE);
+        return adv;
+    }
+    const ui_glyph_t *g = &font_ui[bold][ch - 32];
+    int ax = x + vx + g->xoff, ay = y + vy;
+    if (ax >= clip_x1 || ay >= clip_y1 || ax + 16 <= clip_x0 || ay + FONT_H <= clip_y0)
+        return adv;
+    for (int row = 0; row < FONT_H; row++) {
+        uint16_t bits = g->rows[row];
+        int py = ay + row;
+        if (!bits || py < clip_y0 || py >= clip_y1)
+            continue;
+        for (int col = 0; bits; col++, bits <<= 1) {
+            int px = ax + col;
+            if ((bits & 0x8000) && px >= clip_x0 && px < clip_x1)
+                tgt[py * tw + px] = fg;
+        }
+    }
+    return adv;
+}
+
+static int text_style(int x, int y, const char *s, int n, int bold, uint32_t fg, uint32_t bg)
+{
+    int w = 0;
+    for (int i = 0; i < n && s[i]; i++)
+        w += ui_char(x + w, y, (unsigned char)s[i], bold, fg, bg);
+    return w;
+}
+
+int gfx_text_n(int x, int y, const char *s, int n, uint32_t fg, uint32_t bg)
+{
+    return text_style(x, y, s, n, 0, fg, bg);
+}
+
+int gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg) { return text_style(x, y, s, 0x7FFFFFFF, 0, fg, bg); }
+
+int gfx_text_width_n(const char *s, int n)
+{
+    int w = 0;
+    for (int i = 0; i < n && s[i]; i++)
+        w += glyph_adv((unsigned char)s[i], 0);
+    return w;
+}
+
+int gfx_text_width(const char *s) { return gfx_text_width_n(s, 0x7FFFFFFF); }
+
+int gfx_bold_width(const char *s)
+{
+    int w = 0;
+    for (; *s; s++)
+        w += glyph_adv((unsigned char)*s, 1);
+    return w;
+}
+
+/* how many characters of s fit in w pixels */
+int gfx_text_fit(const char *s, int w)
+{
+    int n = 0, used = 0;
+    while (s[n] && used + glyph_adv((unsigned char)s[n], 0) <= w)
+        used += glyph_adv((unsigned char)s[n++], 0);
+    return n;
+}
 
 void gfx_text_center(int x, int y, int w, const char *s, uint32_t fg, uint32_t bg)
 {
-    int max = w / FONT_W, len = (int)strlen(s);
-    if (len > max)
-        len = max;
-    gfx_text_n(x + (w - len * FONT_W) / 2, y, s, len, fg, bg);
+    int n = gfx_text_fit(s, w);
+    gfx_text_n(x + (w - gfx_text_width_n(s, n)) / 2, y, s, n, fg, bg);
+}
+
+/* draw s in at most w pixels, ending in "..." if it has to be cut */
+int gfx_text_ellipsis(int x, int y, int w, const char *s, bool bold, uint32_t fg)
+{
+    int full = bold ? gfx_bold_width(s) : gfx_text_width(s);
+    if (full <= w)
+        return text_style(x, y, s, 0x7FFFFFFF, bold, fg, COL_NONE);
+    int dots = 3 * glyph_adv('.', bold), n = 0, used = 0;
+    while (s[n] && used + glyph_adv((unsigned char)s[n], bold) + dots <= w)
+        used += glyph_adv((unsigned char)s[n++], bold);
+    used = text_style(x, y, s, n, bold, fg, COL_NONE);
+    return used + text_style(x + used, y, "...", 3, bold, fg, COL_NONE);
 }
 
 void gfx_text_bold(int x, int y, const char *s, uint32_t fg)
 {
-    gfx_text(x, y, s, fg, COL_NONE);
-    gfx_text(x + 1, y, s, fg, COL_NONE);
+    text_style(x, y, s, 0x7FFFFFFF, 1, fg, COL_NONE);
+}
+
+/* text turned a quarter turn anticlockwise, read from the bottom up; (x, y)
+ * is the bottom-left corner of the first character */
+void gfx_text_up(int x, int y, const char *s, bool bold, int scale, uint32_t fg)
+{
+    for (; *s; s++) {
+        unsigned char ch = *s;
+        if (ch < 32 || ch > 126)
+            ch = '?';
+        const ui_glyph_t *g = &font_ui[bold][ch - 32];
+        for (int row = 0; row < FONT_H; row++)
+            for (int col = 0; col < 16; col++)
+                if (g->rows[row] & (0x8000 >> col))
+                    gfx_fill(x + row * scale, y - (col + g->xoff + 1) * scale, scale, scale, fg);
+        y -= g->adv * scale;
+    }
+}
+
+/* text drawn scale times larger */
+int gfx_text_big(int x, int y, const char *s, bool bold, int scale, uint32_t fg)
+{
+    int start = x;
+    for (; *s; s++) {
+        unsigned char ch = *s;
+        if (ch < 32 || ch > 126)
+            ch = '?';
+        const ui_glyph_t *g = &font_ui[bold][ch - 32];
+        for (int row = 0; row < FONT_H; row++)
+            for (int col = 0; col < 16; col++)
+                if (g->rows[row] & (0x8000 >> col))
+                    gfx_fill(x + (col + g->xoff) * scale, y + row * scale, scale, scale, fg);
+        x += g->adv * scale;
+    }
+    return x - start;
+}
+
+int gfx_text_big_width(const char *s, bool bold, int scale)
+{
+    int w = 0;
+    for (; *s; s++)
+        w += glyph_adv((unsigned char)*s, bold) * scale;
+    return w;
 }
 
 void gfx_blit(int x, int y, int w, int h, const uint32_t *src, int stride)
@@ -315,7 +475,7 @@ void gfx_blit(int x, int y, int w, int h, const uint32_t *src, int stride)
     if (x1 <= x0)
         return;
     for (int row = y0; row < y1; row++)
-        memcpy(bb + row * scr_w + x0, src + (row - ay) * stride + (x0 - ax), (x1 - x0) * 4);
+        memcpy(tgt + row * tw + x0, src + (row - ay) * stride + (x0 - ax), (x1 - x0) * 4);
 }
 
 /* ---- mouse pointer --------------------------------------------------------------- */
@@ -513,7 +673,7 @@ void gfx_panic_screen(const char *msg)
     while (*p && ty < y + h - 50) {
         const char *nl = strchr(p, '\n');
         int n = nl ? nl - p : (int)strlen(p);
-        gfx_text_n(x + 24, ty, p, MIN(n, (w - 48) / FONT_W), COL_WHITE, COL_NONE);
+        gfx_mono_n(x + 24, ty, p, MIN(n, (w - 48) / FONT_W), COL_WHITE, COL_NONE);
         ty += FONT_H + 2;
         p += n + (nl ? 1 : 0);
     }

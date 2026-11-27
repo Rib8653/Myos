@@ -34,7 +34,7 @@ static int ninputs;
 static const struct { uint16_t code; uint8_t sc; } extended_keys[] = {
     { 96, 0x1C }, { 97, 0x1D }, { 98, 0x35 }, { 100, 0x38 }, { 102, 0x47 }, { 103, 0x48 },
     { 104, 0x49 }, { 105, 0x4B }, { 106, 0x4D }, { 107, 0x4F }, { 108, 0x50 }, { 109, 0x51 },
-    { 110, 0x52 }, { 111, 0x53 },
+    { 110, 0x52 }, { 111, 0x53 }, { 125, 0x5B }, { 126, 0x5C }, { 127, 0x5D },
 };
 
 static void config_select(virtio_dev_t *d, uint8_t sel, uint8_t sub)

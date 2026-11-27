@@ -1,16 +1,23 @@
 /* RibOS - file system.
  *
- * On-disk format ("RibFS 1") on the first disk:
- *   sector 0:  "RIBFS1\0\0", u32 version, u32 file count, u32 data bytes, u32 checksum
- *   sector 1+: for each file: char name[32], u32 size, size bytes of data
- * The whole volume is rewritten on every change, which is fine for the
- * small text files RibOS 1.0 creates. RibOS only ever writes to a disk that
- * already carries this signature (see tools/mkdisk.py or the FORMAT command),
- * so it will never touch a disk with another operating system on it. */
+ * Files and folders live in memory under their full path ("Documents/Letter
+ * to Sam.txt"): names keep their capitals, but are found whatever the case.
+ * A folder is an entry of its own. Names starting with "$" are hidden; the
+ * Trash keeps deleted items in "$Trash", each named after the path it came
+ * from with "\" in place of "/".
+ *
+ * On-disk format ("RibFS 2") on the first disk:
+ *   sector 0:  "RIBFS2\0\0", u32 version, u32 entry count, u32 data bytes, u32 checksum
+ *   sector 1+: for each entry: u16 path length, u8 flags (1 = folder), u8 0,
+ *              u32 size, u32 modified (seconds since 1970), path, data
+ * RibFS 1 volumes (32-byte names, no folders) are still read. The whole
+ * volume is rewritten on every change. RibOS only ever writes to a disk that
+ * already carries a RibFS signature (see tools/mkdisk.py or Format), so it
+ * never touches a disk with another operating system on it. */
 #include "fs.h"
 #include "drivers.h"
 
-#define MAX_VOLUME_BYTES (2u * 1024 * 1024)
+#define MAX_VOLUME_BYTES (4u * 1024 * 1024)
 
 static file_t files[FS_MAX_FILES];
 static int nfiles;
@@ -24,31 +31,31 @@ typedef struct {
 } __attribute__((packed)) super_t;
 
 static const char readme[] =
-    "Welcome to RibOS 3.1!\n"
+    "Welcome to RibOS 95!\n"
     "\n"
     "RibOS is a small operating system written from scratch: its own\n"
     "kernel, memory manager, drivers, network stack and windowing system.\n"
     "\n"
     "Getting around\n"
     "--------------\n"
-    "* Program Manager keeps your programs in groups. Double-click an\n"
-    "  icon to start a program, or a group icon to open the group.\n"
-    "* Drag a window by its title bar, or drag its border to resize it.\n"
-    "* The arrows on the right of a title bar shrink a window to an icon\n"
-    "  on the desktop or enlarge it to fill the screen. Double-click an\n"
-    "  icon to bring the window back.\n"
-    "* The box on the left of a title bar opens the control menu;\n"
-    "  double-click it to close the window.\n"
-    "* Ctrl+Esc, or a double-click on the desktop, shows the Task List:\n"
-    "  switch programs, or cascade and tile the windows.\n"
-    "* Alt+Tab switches windows, Alt+F4 closes one, F10 opens the menus.\n"
-    "* Control Panel changes the colours, the desktop pattern and how the\n"
-    "  mouse behaves.\n"
+    "* Click Start (bottom left) for your programs, documents, settings,\n"
+    "  Find, Help, Run and Shut Down. The logo key (Command on a Mac) or\n"
+    "  Ctrl+Esc opens it too.\n"
+    "* Every window has a button on the taskbar: click it to switch to\n"
+    "  the window or to minimize it. Right-click the taskbar to cascade\n"
+    "  or tile windows.\n"
+    "* Double-click Computer to browse your files, or open Explorer from\n"
+    "  Start > Programs. File names can be long and have spaces, and\n"
+    "  folders hold your files. Deleted files wait in the Trash.\n"
+    "* Right-click almost anything to see what you can do with it.\n"
+    "  Right-click the desktop and choose Properties for wallpaper,\n"
+    "  colours and screen savers.\n"
+    "* Alt+Tab switches windows, Alt+F4 closes one, F2 renames a file.\n"
     "\n"
-    "Try the Terminal (in Main): type HELP, PING 10.0.2.2 or IPCONFIG.\n"
+    "Try the Command Prompt: type HELP, PING 10.0.2.2 or IPCONFIG.\n"
     "\n"
     "Files are kept in memory. If your computer has a RibFS disk they\n"
-    "are saved on it too: use Disk > Format Disk in File Manager once.\n";
+    "are saved on it too: type FORMAT in the Command Prompt once.\n";
 
 static const char roadmap[] =
     "RibOS roadmap\n"
@@ -59,6 +66,9 @@ static const char roadmap[] =
     "3.1  Overlapping windows, Program Manager, File Manager, Control\n"
     "     Panel, colour schemes, Patience and Mines; a UEFI ISO for\n"
     "     arm64 machines and UTM on the Mac.\n"
+    "95   Taskbar and Start menu, Explorer, long file names and folders,\n"
+    "     the Trash, property sheets, wallpapers, screen savers and a\n"
+    "     new look.\n"
     "\n"
     "Next ideas:\n"
     "- TCP and a tiny web browser\n"
@@ -70,52 +80,165 @@ static const char roadmap[] =
 bool fs_valid_name(const char *name)
 {
     size_t n = strlen(name);
-    if (n == 0 || n >= FS_NAME_MAX)
+    if (n == 0 || n > FS_NAME_MAX || name[0] == ' ' || name[n - 1] == ' ' || name[n - 1] == '.')
+        return false;
+    if (!strcmp(name, ".") || !strcmp(name, ".."))
         return false;
     for (size_t i = 0; i < n; i++)
-        if (!isalnum(name[i]) && !strchr("._-~!$", name[i]))
+        if ((unsigned char)name[i] < 32 || strchr("\\/:*?\"<>|", name[i]))
             return false;
     return true;
 }
 
+static bool valid_path(const char *path)
+{
+    if (!*path || strlen(path) >= FS_PATH_MAX)
+        return false;
+    char part[FS_PATH_MAX];
+    for (const char *p = path;;) {
+        const char *slash = strchr(p, '/');
+        size_t n = slash ? (size_t)(slash - p) : strlen(p);
+        memcpy(part, p, n);
+        part[n] = 0;
+        if (!fs_valid_name(part) && !(part[0] == '$' && n > 1))
+            return false;
+        if (!slash)
+            return true;
+        p = slash + 1;
+    }
+}
+
+/* trims spaces and slashes, drops a "C:" in front and turns "\" into "/" */
 void fs_normalize(const char *in, char *out)
 {
-    while (isspace(*in))
+    while (*in == ' ')
+        in++;
+    if ((in[0] == 'c' || in[0] == 'C') && in[1] == ':')
+        in += 2;
+    while (*in == ' ' || *in == '/' || *in == '\\')
         in++;
     int n = 0;
-    for (; *in && n < FS_NAME_MAX - 1; in++)
-        out[n++] = toupper(*in);
-    while (n && isspace(out[n - 1]))
+    for (; *in && n < FS_PATH_MAX - 1; in++) {
+        char c = *in == '\\' ? '/' : *in;
+        if (c == '/' && n && out[n - 1] == '/')
+            continue;
+        out[n++] = c;
+    }
+    while (n && (out[n - 1] == ' ' || out[n - 1] == '/'))
         n--;
     out[n] = 0;
+}
+
+/* "Documents/Letter.txt" as people see it: "C:\Documents\Letter.txt" */
+void fs_display_path(const char *path, char *out, size_t n)
+{
+    ksnprintf(out, n, "C:\\%s", path);
+    for (char *p = out; *p; p++)
+        if (*p == '/')
+            *p = '\\';
+}
+
+const char *fs_basename(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+void fs_dirname(const char *path, char *out)
+{
+    const char *slash = strrchr(path, '/');
+    size_t n = slash ? (size_t)(slash - path) : 0;
+    memcpy(out, path, n);
+    out[n] = 0;
+}
+
+void fs_join(const char *dir, const char *name, char *out)
+{
+    if (*dir)
+        ksnprintf(out, FS_PATH_MAX, "%s/%s", dir, name);
+    else
+        strlcpy(out, name, FS_PATH_MAX);
 }
 
 int fs_count(void) { return nfiles; }
 file_t *fs_get(int i) { return (i >= 0 && i < nfiles) ? &files[i] : NULL; }
 
-file_t *fs_find(const char *name)
+file_t *fs_find(const char *path)
 {
-    char n[FS_NAME_MAX];
-    fs_normalize(name, n);
+    char n[FS_PATH_MAX];
+    fs_normalize(path, n);
+    if (!*n)
+        return NULL;
     for (int i = 0; i < nfiles; i++)
-        if (!strcmp(files[i].name, n))
+        if (!strcasecmp(files[i].name, n))
             return &files[i];
     return NULL;
 }
 
+bool fs_is_dir(const char *path)
+{
+    char n[FS_PATH_MAX];
+    fs_normalize(path, n);
+    if (!*n)
+        return true;                    /* the top folder */
+    file_t *f = fs_find(n);
+    return f && f->dir;
+}
+
+/* is path inside dir (at any depth)? */
+static bool inside(const char *path, const char *dir)
+{
+    size_t n = strlen(dir);
+    return n && !strncasecmp(path, dir, n) && path[n] == '/';
+}
+
+static uint32_t now(void)
+{
+    rtc_time_t t;
+    rtc_read(&t);
+    return (uint32_t)rtc_to_unix(&t);
+}
+
+static file_t *new_entry(const char *n)
+{
+    if (nfiles >= FS_MAX_FILES)
+        return NULL;
+    file_t *f = &files[nfiles++];
+    memset(f, 0, sizeof *f);
+    strlcpy(f->name, n, sizeof f->name);
+    f->mtime = now();
+    return f;
+}
+
+static bool make_parents(const char *n)
+{
+    char dir[FS_PATH_MAX];
+    fs_dirname(n, dir);
+    if (!*dir)
+        return true;
+    file_t *d = fs_find(dir);
+    if (d)
+        return d->dir;
+    if (!make_parents(dir))
+        return false;
+    d = new_entry(dir);
+    if (d)
+        d->dir = true;
+    return d != NULL;
+}
+
 static file_t *put(const char *name, const void *data, uint32_t size)
 {
-    char n[FS_NAME_MAX];
+    char n[FS_PATH_MAX];
     fs_normalize(name, n);
-    if (!fs_valid_name(n))
+    if (!valid_path(n))
         return NULL;
     file_t *f = fs_find(n);
+    if (f && f->dir)
+        return NULL;
     if (!f) {
-        if (nfiles >= FS_MAX_FILES)
+        if (!make_parents(n) || !(f = new_entry(n)))
             return NULL;
-        f = &files[nfiles++];
-        memset(f, 0, sizeof *f);
-        strlcpy(f->name, n, sizeof f->name);
     }
     uint8_t *copy = kmalloc(size + 1);
     if (!copy)
@@ -125,6 +248,7 @@ static file_t *put(const char *name, const void *data, uint32_t size)
     kfree(f->data);
     f->data = copy;
     f->size = size;
+    f->mtime = now();
     return f;
 }
 
@@ -138,38 +262,218 @@ file_t *fs_write(const char *name, const void *data, uint32_t size)
     return f;
 }
 
-bool fs_delete(const char *name)
+file_t *fs_mkdir(const char *path)
 {
-    file_t *f = fs_find(name);
-    if (!f)
-        return false;
-    kfree(f->data);
-    int i = f - files;
+    char n[FS_PATH_MAX];
+    fs_normalize(path, n);
+    if (!valid_path(n))
+        return NULL;
+    file_t *f = fs_find(n);
+    if (f)
+        return f->dir ? f : NULL;
+    if (!make_parents(n) || !(f = new_entry(n)))
+        return NULL;
+    f->dir = true;
+    fs_sync();
+    return f;
+}
+
+static void remove_at(int i)
+{
+    kfree(files[i].data);
     memmove(&files[i], &files[i + 1], (nfiles - i - 1) * sizeof(file_t));
     nfiles--;
+}
+
+bool fs_delete(const char *path)
+{
+    file_t *f = fs_find(path);
+    if (!f)
+        return false;
+    char n[FS_PATH_MAX];
+    strlcpy(n, f->name, sizeof n);
+    for (int i = nfiles - 1; i >= 0; i--)
+        if (!strcasecmp(files[i].name, n) || inside(files[i].name, n))
+            remove_at(i);
     fs_sync();
     return true;
 }
 
-bool fs_rename(const char *from, const char *to)
+/* rename or move; a folder takes everything in it along */
+static bool move(const char *from, const char *to, bool sync)
 {
-    char n[FS_NAME_MAX];
-    fs_normalize(to, n);
+    char src[FS_PATH_MAX], dst[FS_PATH_MAX];
     file_t *f = fs_find(from);
-    if (!f || !fs_valid_name(n) || fs_find(n))
+    fs_normalize(to, dst);
+    if (!f || !valid_path(dst))
         return false;
-    strlcpy(f->name, n, sizeof f->name);
+    strlcpy(src, f->name, sizeof src);
+    file_t *other = fs_find(dst);
+    if (other && other != f)
+        return false;
+    if (f->dir && inside(dst, src))
+        return false;                       /* a folder into itself */
+    if (!make_parents(dst))
+        return false;
+    f = fs_find(src);                       /* make_parents may have moved the table */
+    size_t sn = strlen(src);
+    for (int i = 0; i < nfiles; i++) {
+        if (inside(files[i].name, src)) {
+            char moved[FS_PATH_MAX];
+            ksnprintf(moved, sizeof moved, "%s%s", dst, files[i].name + sn);
+            strlcpy(files[i].name, moved, sizeof files[i].name);
+        }
+    }
+    strlcpy(f->name, dst, sizeof f->name);
+    if (sync)
+        fs_sync();
+    return true;
+}
+
+bool fs_rename(const char *from, const char *to) { return move(from, to, true); }
+
+bool fs_copy(const char *from, const char *to)
+{
+    file_t *f = fs_find(from);
+    if (!f)
+        return false;
+    char src[FS_PATH_MAX], dst[FS_PATH_MAX];
+    strlcpy(src, f->name, sizeof src);
+    fs_normalize(to, dst);
+    if (fs_find(dst) || inside(dst, src))
+        return false;
+    if (!f->dir)
+        return fs_write(dst, f->data, f->size) != NULL;
+    if (!fs_mkdir(dst))
+        return false;
+    size_t sn = strlen(src);
+    for (int i = 0; i < nfiles; i++) {
+        if (!inside(files[i].name, src))
+            continue;
+        char target[FS_PATH_MAX];
+        ksnprintf(target, sizeof target, "%s%s", dst, files[i].name + sn);
+        if (files[i].dir)
+            fs_mkdir(target);
+        else if (!put(target, files[i].data, files[i].size))
+            return false;
+    }
     fs_sync();
     return true;
+}
+
+/* the entries directly in a folder: folders first, then by name */
+int fs_list(const char *dir, file_t **out, int max, bool hidden)
+{
+    char d[FS_PATH_MAX];
+    fs_normalize(dir, d);
+    size_t dn = strlen(d);
+    int n = 0;
+    for (int i = 0; i < nfiles && n < max; i++) {
+        const char *name = files[i].name;
+        if (dn ? !inside(name, d) : false)
+            continue;
+        const char *rest = dn ? name + dn + 1 : name;
+        if (strchr(rest, '/') || (!hidden && rest[0] == '$'))
+            continue;
+        out[n++] = &files[i];
+    }
+    for (int i = 1; i < n; i++) {           /* insertion sort */
+        file_t *f = out[i];
+        int j = i - 1;
+        while (j >= 0 && (out[j]->dir < f->dir ||
+                          (out[j]->dir == f->dir && strcasecmp(fs_basename(out[j]->name), fs_basename(f->name)) > 0))) {
+            out[j + 1] = out[j];
+            j--;
+        }
+        out[j + 1] = f;
+    }
+    return n;
+}
+
+uint32_t fs_size(const char *path)
+{
+    file_t *f = fs_find(path);
+    if (!f)
+        return 0;
+    if (!f->dir)
+        return f->size;
+    uint32_t total = 0;
+    for (int i = 0; i < nfiles; i++)
+        if (inside(files[i].name, f->name))
+            total += files[i].size;
+    return total;
+}
+
+/* ---- the Trash ---------------------------------------------------------------- */
+
+static void trash_name(const char *path, char *out)
+{
+    char enc[FS_PATH_MAX];
+    strlcpy(enc, path, sizeof enc);
+    for (char *p = enc; *p; p++)
+        if (*p == '/')
+            *p = '\\';
+    ksnprintf(out, FS_PATH_MAX, FS_TRASH "/%s", enc);
+}
+
+bool fs_trash(const char *path)
+{
+    file_t *f = fs_find(path);
+    if (!f)
+        return false;
+    if (inside(f->name, FS_TRASH) || !strcasecmp(f->name, FS_TRASH))
+        return fs_delete(path);             /* already in the Trash: gone for good */
+    char t[FS_PATH_MAX];
+    trash_name(f->name, t);
+    if (strlen(t) >= FS_PATH_MAX - 1)
+        return fs_delete(path);
+    if (fs_find(t))
+        fs_delete(t);
+    if (!fs_find(FS_TRASH) && !fs_mkdir(FS_TRASH))
+        return false;
+    return fs_rename(f->name, t);
+}
+
+/* where a trashed item came from */
+void fs_trash_origin(const char *trashed, char *out)
+{
+    const char *name = fs_basename(trashed);
+    strlcpy(out, name, FS_PATH_MAX);
+    for (char *p = out; *p; p++)
+        if (*p == '\\')
+            *p = '/';
+}
+
+bool fs_restore(const char *trashed)
+{
+    char orig[FS_PATH_MAX];
+    fs_trash_origin(trashed, orig);
+    if (fs_find(orig))
+        return false;
+    return fs_rename(trashed, orig);
+}
+
+int fs_trash_count(void)
+{
+    file_t *list[FS_MAX_FILES];
+    return fs_list(FS_TRASH, list, FS_MAX_FILES, true);
+}
+
+void fs_empty_trash(void)
+{
+    if (fs_find(FS_TRASH))
+        fs_delete(FS_TRASH);
 }
 
 uint32_t fs_bytes_used(void)
 {
     uint32_t total = 0;
     for (int i = 0; i < nfiles; i++)
-        total += files[i].size + FS_NAME_MAX + 4;
+        total += files[i].size + strlen(files[i].name) + 12;
     return total;
 }
+
+uint32_t fs_bytes_total(void) { return MAX_VOLUME_BYTES; }
 
 static uint32_t checksum(const uint8_t *p, uint32_t n)
 {
@@ -204,16 +508,24 @@ static bool write_volume(void)
         return false;
     uint8_t *p = buf;
     for (int i = 0; i < nfiles; i++) {
-        memcpy(p, files[i].name, FS_NAME_MAX);
-        memcpy(p + FS_NAME_MAX, &files[i].size, 4);
-        memcpy(p + FS_NAME_MAX + 4, files[i].data, files[i].size);
-        p += FS_NAME_MAX + 4 + files[i].size;
+        file_t *f = &files[i];
+        uint16_t len = strlen(f->name);
+        memcpy(p, &len, 2);
+        p[2] = f->dir ? 1 : 0;
+        p[3] = 0;
+        memcpy(p + 4, &f->size, 4);
+        memcpy(p + 8, &f->mtime, 4);
+        memcpy(p + 12, f->name, len);
+        if (f->size)
+            memcpy(p + 12 + len, f->data, f->size);
+        p += 12 + len + f->size;
     }
+    bytes = p - buf;
     uint8_t sector[512];
     memset(sector, 0, sizeof sector);
     super_t *s = (super_t *)sector;
-    memcpy(s->magic, "RIBFS1\0\0", 8);
-    s->version = 1;
+    memcpy(s->magic, "RIBFS2\0\0", 8);
+    s->version = 2;
     s->count = nfiles;
     s->bytes = bytes;
     s->checksum = checksum(buf, bytes);
@@ -231,6 +543,13 @@ bool fs_sync(void)
     return ok;
 }
 
+static void clear_files(void)
+{
+    for (int i = 0; i < nfiles; i++)
+        kfree(files[i].data);
+    nfiles = 0;
+}
+
 static void mount(void)
 {
     uint8_t sector[512];
@@ -239,7 +558,8 @@ static void mount(void)
         return;
     }
     super_t *s = (super_t *)sector;
-    if (memcmp(s->magic, "RIBFS1", 6)) {
+    int version = !memcmp(s->magic, "RIBFS1", 6) ? 1 : !memcmp(s->magic, "RIBFS2", 6) ? 2 : 0;
+    if (!version) {
         ksnprintf(status, sizeof status, "%s: not a RibFS disk", disk->name);
         return;
     }
@@ -262,20 +582,43 @@ static void mount(void)
         kfree(buf);
         return;
     }
-    for (int i = 0; i < nfiles; i++)
-        kfree(files[i].data);
-    nfiles = 0;
+    /* the disk's files replace the built-in ones (fs_init puts back the
+     * current read-me files afterwards) */
+    clear_files();
     uint8_t *p = buf, *end = buf + s->bytes;
-    for (uint32_t i = 0; i < s->count && p + FS_NAME_MAX + 4 <= end; i++) {
-        char name[FS_NAME_MAX];
-        uint32_t size;
-        memcpy(name, p, FS_NAME_MAX);
-        name[FS_NAME_MAX - 1] = 0;
-        memcpy(&size, p + FS_NAME_MAX, 4);
-        p += FS_NAME_MAX + 4;
+    for (uint32_t i = 0; i < s->count; i++) {
+        char name[FS_PATH_MAX];
+        uint32_t size, mtime = 0;
+        bool dir = false;
+        if (version == 1) {
+            if (p + 36 > end)
+                break;
+            memcpy(name, p, 32);
+            name[31] = 0;
+            memcpy(&size, p + 32, 4);
+            p += 36;
+        } else {
+            if (p + 12 > end)
+                break;
+            uint16_t len;
+            memcpy(&len, p, 2);
+            dir = p[2] & 1;
+            memcpy(&size, p + 4, 4);
+            memcpy(&mtime, p + 8, 4);
+            if (len >= FS_PATH_MAX || p + 12 + len > end)
+                break;
+            memcpy(name, p + 12, len);
+            name[len] = 0;
+            p += 12 + len;
+        }
         if (p + size > end)
             break;
-        put(name, p, size);
+        file_t *f = dir ? (fs_find(name) ? NULL : new_entry(name)) : put(name, p, size);
+        if (f) {
+            f->dir = dir;
+            if (mtime)
+                f->mtime = mtime;
+        }
         p += size;
     }
     kfree(buf);
@@ -314,15 +657,30 @@ bool fs_disk_mounted(void) { return mounted; }
 const char *fs_disk_name(void) { return disk ? disk->name : "none"; }
 const char *fs_disk_status(void) { return status; }
 
-void fs_init(void)
+static void defaults(void)
 {
     put("README.TXT", readme, sizeof readme - 1);
     put("ROADMAP.TXT", roadmap, sizeof roadmap - 1);
+    if (!fs_find("Documents"))
+        new_entry("Documents")->dir = true;
+    if (!fs_find("Desktop"))
+        new_entry("Desktop")->dir = true;
+}
+
+void fs_init(void)
+{
+    defaults();
     /* use the first disk that holds RibFS; otherwise remember the first
      * disk only to report on it */
     for (int i = 0; i < block_count() && !mounted; i++) {
         disk = block_get(i);
         mount();
+    }
+    if (mounted) {
+        bool had_docs = fs_find("Documents") != NULL;
+        defaults();                     /* newer read-me files, standard folders */
+        if (!had_docs)
+            fs_sync();
     }
     if (!mounted) {
         disk = block_count() ? block_get(0) : NULL;

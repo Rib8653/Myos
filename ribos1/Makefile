@@ -22,7 +22,7 @@ ARCH ?= arm64
 OUT  := build/$(ARCH)
 
 COMMON_DIRS := kernel lib net gui apps fs drivers/common
-CFLAGS_COMMON := -std=gnu11 -O2 -g -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+CFLAGS_COMMON := -std=gnu11 -O2 -g -Wno-missing-field-initializers -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
                  -fno-omit-frame-pointer -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns \
                  -U_FORTIFY_SOURCE -Wall -Wextra -Wno-unused-parameter -Iinclude -MMD -MP
 
