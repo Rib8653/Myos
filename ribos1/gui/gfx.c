@@ -17,6 +17,7 @@ int scr_w, scr_h;
 static uint32_t *bb;                 /* back buffer */
 static uint8_t *fb;                  /* hardware framebuffer */
 static uint32_t fb_pitch, fb_bpp;
+static bool swap_rb;
 static const char *driver = "none";
 static bool ready;
 
@@ -38,6 +39,7 @@ bool gfx_init(void)
     scr_h = info.height;
     fb_pitch = info.pitch;
     fb_bpp = info.bpp;
+    swap_rb = info.swap_rb;
     driver = info.driver;
     bb = kmalloc(scr_w * scr_h * 4);
     if (!bb)
@@ -55,7 +57,7 @@ static inline void fb_put(int x, int y, uint32_t c)
 {
     uint8_t *p = fb + y * fb_pitch;
     switch (fb_bpp) {
-    case 32: ((uint32_t *)p)[x] = c; break;
+    case 32: ((uint32_t *)p)[x] = swap_rb ? ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF) : c; break;
     case 24: p += x * 3; p[0] = c; p[1] = c >> 8; p[2] = c >> 16; break;
     case 16: ((uint16_t *)p)[x] = ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F); break;
     case 15: ((uint16_t *)p)[x] = ((c >> 9) & 0x7C00) | ((c >> 6) & 0x03E0) | ((c >> 3) & 0x1F); break;
@@ -72,21 +74,24 @@ void gfx_present_rect(int x, int y, int w, int h)
         return;
     for (int row = y; row < y + h; row++) {
         uint32_t *src = bb + row * scr_w + x;
-        if (fb_bpp == 32) {
+        if (fb_bpp == 32 && !swap_rb) {
             memcpy(fb + row * fb_pitch + x * 4, src, w * 4);
         } else {
             for (int i = 0; i < w; i++)
                 fb_put(x + i, row, src[i]);
         }
     }
+    display_flush(x, y, w, h);
 }
 
 void gfx_present(void)
 {
-    if (fb_bpp == 32 && fb_pitch == (uint32_t)scr_w * 4)
+    if (fb_bpp == 32 && !swap_rb && fb_pitch == (uint32_t)scr_w * 4) {
         memcpy(fb, bb, scr_w * scr_h * 4);
-    else
+        display_flush(0, 0, scr_w, scr_h);
+    } else {
         gfx_present_rect(0, 0, scr_w, scr_h);
+    }
     gfx_cursor_show();
 }
 
@@ -351,6 +356,7 @@ static void cursor_draw(void)
             fb_put(x, y, c == 'X' ? COL_BLACK : COL_WHITE);
         }
     }
+    display_flush(cur_x, cur_y, CUR_W, CUR_H);
 }
 
 void gfx_cursor_show(void) { cursor_draw(); }

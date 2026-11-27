@@ -81,6 +81,7 @@ bool virtio_blk_init(virtio_dev_t *d)
     virtio_ready(d);
     ksnprintf(v->blk.name, sizeof v->blk.name, "virtio disk %d%s", ndisks, (d->features & F_RO) ? " (read-only)" : "");
     v->blk.sectors = sectors > 0xFFFFFFFF ? 0xFFFFFFFF : (uint32_t)sectors;
+    v->blk.readonly = (d->features & F_RO) != 0;
     v->blk.read = blk_read;
     v->blk.write = blk_write;
     v->blk.priv = v;

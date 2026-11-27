@@ -24,11 +24,30 @@ typedef struct platform_info {
     uintptr_t virtio[MAX_VIRTIO];
     int       nvirtio;
     int       psci;                 /* 0 none, 1 HVC, 2 SMC */
-    bool      from_dtb;
+    bool      from_dtb, from_acpi;
+    uintptr_t ecam;                 /* PCI Express configuration space */
+    uint64_t  ecam_size;
+    int       pci_bus_start, pci_bus_end;
+    uint64_t  pci_mmio, pci_mmio_size;   /* 32-bit memory window for BARs */
 } platform_info_t;
 extern platform_info_t plat;
 
+/* what UEFI told us before ExitBootServices (efi.c); kept in .data */
+typedef struct efi_boot {
+    bool      valid;
+    uintptr_t dtb, rsdp;
+    uint64_t  mem_bytes;
+    uintptr_t heap_start, heap_end;     /* largest free RAM region */
+    bool      gop;                      /* linear framebuffer from the firmware */
+    uintptr_t fb;
+    uint32_t  fb_width, fb_height, fb_pitch;
+    bool      fb_rgb;                   /* red in the low byte (else blue) */
+    char      vendor[40];
+} efi_boot_t;
+extern efi_boot_t efi_boot;
+
 bool fdt_parse(const void *dtb);
+bool acpi_parse(uintptr_t rsdp);
 void mmu_init(void);
 void gic_init(void);
 void gic_enable(int intid);

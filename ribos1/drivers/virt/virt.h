@@ -3,11 +3,34 @@
 #include "arm64.h"
 #include "drivers.h"
 
-/* ---- virtio over MMIO (virtio.c) ---------------------------------------- */
-enum { VIRTIO_ID_NET = 1, VIRTIO_ID_BLOCK = 2, VIRTIO_ID_INPUT = 18 };
+/* ---- PCI Express (pci.c) ------------------------------------------------- */
+typedef struct pci_dev {
+    uint8_t   bus, dev, func;
+    uint16_t  vendor, device, subsystem;
+    uint8_t   class_code, subclass, prog_if;
+    uint64_t  bar[6], bar_size[6];
+    uintptr_t cfg;
+} pci_dev_t;
+void        pci_init(void);
+int         pci_count(void);
+pci_dev_t  *pci_get(int i);
+uint8_t     pci_read8(pci_dev_t *d, int off);
+uint16_t    pci_read16(pci_dev_t *d, int off);
+uint32_t    pci_read32(pci_dev_t *d, int off);
+void        pci_write16(pci_dev_t *d, int off, uint16_t v);
+void        pci_write32(pci_dev_t *d, int off, uint32_t v);
+const char *pci_name(pci_dev_t *d);
+
+/* ---- virtio over MMIO or PCI (virtio.c) ----------------------------------- */
+enum { VIRTIO_ID_NET = 1, VIRTIO_ID_BLOCK = 2, VIRTIO_ID_GPU = 16, VIRTIO_ID_INPUT = 18 };
+enum { VIRTIO_MMIO, VIRTIO_PCI };
 
 typedef struct virtio_dev {
-    uintptr_t base;
+    int       transport;
+    uintptr_t base;             /* MMIO registers */
+    uintptr_t common, notify, isr, devcfg;   /* PCI capability regions */
+    uint32_t  notify_mult;
+    pci_dev_t *pci;
     uint32_t  version;          /* 1 = legacy, 2 = virtio 1.0 */
     uint32_t  id;
     uint64_t  features;         /* negotiated */
@@ -28,6 +51,7 @@ typedef struct virtq {
     volatile uint16_t *avail;   /* flags, idx, ring[num] */
     volatile uint8_t  *used;    /* flags, idx, ring[num] of {u32 id, u32 len} */
     uint16_t   avail_idx, last_used;
+    uintptr_t  notify_addr;     /* PCI */
 } virtq_t;
 
 int         virtio_device_count(void);
@@ -48,4 +72,12 @@ bool virtio_input_init(virtio_dev_t *d, char *name, size_t n);
 void virtio_input_poll(void);
 bool virtio_net_init(virtio_dev_t *d);
 bool virtio_blk_init(virtio_dev_t *d);
+bool virtio_gpu_init(virtio_dev_t *d, fb_info_t *fb, int width, int height);
+void virtio_gpu_flush(int x, int y, int w, int h);
 bool ramfb_init(fb_info_t *fb, int width, int height);
+void describe_virtio(virtio_dev_t *d, char *buf, size_t n);
+
+/* ---- USB (xhci.c, usb_hid.c) ---------------------------------------------- */
+int         xhci_init(void);            /* returns the number of HID devices found */
+void        xhci_poll(void);
+const char *xhci_describe(void);

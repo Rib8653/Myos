@@ -25,6 +25,8 @@ typedef struct {
     int compat_len;
     const uint8_t *reg;
     int reg_len;
+    const uint8_t *ranges, *bus_range;
+    int ranges_len;
     char method[8];
     char device_type[16];
     int addr_cells, size_cells;     /* for this node's children */
@@ -82,6 +84,20 @@ static void process(node_t *n, node_t *parent)
         plat.gic_version = 2;
         plat.gic_dist = reg_addr(n, parent, 0);
         plat.gic_cpu = reg_addr(n, parent, 1);
+    } else if (compatible(n, "pci-host-ecam-generic")) {
+        plat.ecam = reg_addr(n, parent, 0);
+        plat.ecam_size = reg_size(n, parent, 0);
+        plat.pci_bus_start = n->bus_range ? (int)be32(n->bus_range) : 0;
+        plat.pci_bus_end = n->bus_range ? (int)be32(n->bus_range + 4) : (int)(plat.ecam_size >> 20) - 1;
+        /* ranges: <pci address (3 cells)> <cpu address> <size>; take the 32-bit memory window */
+        int pac = parent->addr_cells, sc = n->size_cells, stride = 4 * (3 + pac + sc);
+        for (int off = 0; n->ranges && off + stride <= n->ranges_len; off += stride) {
+            uint32_t space = (be32(n->ranges + off) >> 24) & 3;
+            if (space == 2 && !plat.pci_mmio) {
+                plat.pci_mmio = cells(n->ranges + off + 12, pac);
+                plat.pci_mmio_size = cells(n->ranges + off + 12 + 4 * pac, sc);
+            }
+        }
     } else if (compatible(n, "qemu,fw-cfg-mmio")) {
         plat.fwcfg = reg_addr(n, parent, 0);
     } else if (compatible(n, "arm,psci") || compatible(n, "arm,psci-0.2") || compatible(n, "arm,psci-1.0")) {
@@ -130,6 +146,11 @@ bool fdt_parse(const void *dtb)
             } else if (!strcmp(prop, "reg")) {
                 n->reg = val;
                 n->reg_len = len;
+            } else if (!strcmp(prop, "ranges")) {
+                n->ranges = val;
+                n->ranges_len = len;
+            } else if (!strcmp(prop, "bus-range") && len >= 8) {
+                n->bus_range = val;
             } else if (!strcmp(prop, "#address-cells")) {
                 n->addr_cells = be32(val);
             } else if (!strcmp(prop, "#size-cells")) {

@@ -276,8 +276,25 @@ static void mount(void)
     ksnprintf(status, sizeof status, "RibFS on %s, %d files", disk->name, nfiles);
 }
 
+/* A disk we may format: writable, and not a CD image (ISO 9660 "CD001"). */
+static bool formattable(blockdev_t *b)
+{
+    if (b->readonly || b->sectors < 128)
+        return false;
+    uint8_t sector[512];
+    if (!b->read(b, 64, 1, sector))
+        return false;
+    return memcmp(sector + 1, "CD001", 5) != 0;
+}
+
 bool fs_format(void)
 {
+    if (!mounted) {
+        disk = NULL;
+        for (int i = 0; i < block_count() && !disk; i++)
+            if (formattable(block_get(i)))
+                disk = block_get(i);
+    }
     if (!disk)
         return false;
     mounted = true;
@@ -295,8 +312,16 @@ void fs_init(void)
 {
     put("README.TXT", readme, sizeof readme - 1);
     put("ROADMAP.TXT", roadmap, sizeof roadmap - 1);
-    disk = block_get(0);
-    if (disk)
+    /* use the first disk that holds RibFS; otherwise remember the first
+     * disk only to report on it */
+    for (int i = 0; i < block_count() && !mounted; i++) {
+        disk = block_get(i);
         mount();
+    }
+    if (!mounted) {
+        disk = block_count() ? block_get(0) : NULL;
+        if (disk)
+            strlcpy(status, "Files are in memory only (no RibFS disk: use Format disk)", sizeof status);
+    }
     kprintf("fs: %s\n", status);
 }

@@ -6,8 +6,8 @@ from Linux or any other OS. It starts the way the first Windows did: a tiled
 desktop, an "Executive" to launch programs, and a handful of built-in
 applications.
 
-It runs on **arm64** (QEMU's `virt` machine, the same virtual hardware that
-UTM uses on Apple silicon Macs) and on **32-bit x86 PCs**.
+It runs on **arm64**, including as a bootable ISO for **UTM on Apple silicon
+Macs**, and on **32-bit x86 PCs**.
 
 ![RibOS on arm64: the Executive and a Terminal pinging the gateway](docs/desktop-arm64.png)
 
@@ -20,13 +20,16 @@ but shares no code with it.
 
 ## What's inside
 
-* **Kernel**: boots from a Linux-style arm64 `Image` header (or Multiboot on
-  x86), sets up exception vectors, an identity-mapped MMU with caches, the
-  interrupt controller (GICv2 or GICv3) and the timer, then runs a heap
-  allocator and an event loop.
-* **Drivers (arm64)**: device tree parser, PL011 serial port, PL031 clock,
-  PSCI power off/restart, QEMU ramfb display (via fw_cfg DMA), and virtio-mmio
-  (legacy and 1.0) keyboard, mouse/tablet, network card and disk.
+* **Kernel**: on arm64 one file is both a UEFI application and a Linux-style
+  `Image`. It relocates itself to wherever it was loaded and sets up exception
+  vectors, an identity-mapped MMU with caches, the interrupt controller
+  (GICv2 or GICv3) and the timer. Then it runs a heap allocator and an event
+  loop. On x86 it boots through Multiboot.
+* **Drivers (arm64)**: UEFI hand-over (framebuffer, memory map), ACPI and
+  device tree parsers, PCI Express, a USB 3 (xHCI) controller with USB
+  keyboards, mice and tablets, virtio over PCI and MMIO (GPU display,
+  keyboard, tablet, network card, disk), QEMU ramfb, PL011 serial port, PL031
+  clock, and PSCI power off/restart.
 * **Drivers (x86)**: PCI, Bochs/QEMU VGA or the boot loader's VESA
   framebuffer, PS/2 keyboard and mouse, IDE disks, Intel e1000 and Realtek
   RTL8139 network cards, CMOS clock.
@@ -42,23 +45,52 @@ but shares no code with it.
   saves `.PIC` files), Calculator, Clock (its icon keeps ticking while
   minimized), Terminal, Reversi, Network and System.
 
+## The arm64 ISO (UTM on a Mac)
+
+`ribos-arm64.iso` is a UEFI bootable CD image. Get it in one of two ways:
+
+* **Download it**: on GitHub, open **Actions** → **Build RibOS 1.0** → the
+  latest run, download the **ribos1-arm64** artifact and unzip it.
+* **Build it**: `make iso` (see below). It ends up in
+  `build/arm64/ribos-arm64.iso`.
+
+Then in [UTM](https://mac.getutm.app):
+
+1. **Create a New Virtual Machine** → **Virtualize** → **Other**.
+2. Under **Boot ISO Image**, choose `ribos-arm64.iso`.
+3. Accept the defaults for memory, CPU cores (RibOS uses one) and storage
+   (any size; RibOS uses 2 MB of it), and save the VM.
+4. Start it. RibOS boots to its desktop in a few seconds.
+5. To keep your files between restarts, format the VM's disk once: in the
+   Executive choose **Special** → **Format disk...** (or type `FORMAT` in
+   the Terminal).
+
+I tested the ISO in QEMU with the hardware UTM gives a VM by default: UEFI
+firmware, a USB keyboard and tablet on an xHCI controller, a virtio-gpu
+display, virtio network and disk on PCI, GICv3 and 4 GB of RAM. I haven't run
+it in UTM itself yet. If the screen stays black, set the VM's display to
+**virtio-gpu-pci** or **virtio-ramfb** in its settings. Keep USB support
+turned on, because the keyboard and mouse are USB devices.
+
 ## Build and run (arm64)
 
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install make gcc-aarch64-linux-gnu qemu-system-arm python3
+sudo apt install make gcc-aarch64-linux-gnu qemu-system-arm qemu-efi-aarch64 xorriso mtools python3
 cd ribos1
-make            # builds build/arm64/ribos.img
-make run        # starts it in QEMU with a display, network and an 8 MB disk
+make            # builds build/arm64/ribos.img (the kernel)
+make run        # starts the kernel directly in QEMU with a display, network and an 8 MB disk
+make iso        # builds build/arm64/ribos-arm64.iso
+make run-iso    # boots the ISO through UEFI with UTM-like hardware
 ```
 
 On a Mac with [Homebrew](https://brew.sh):
 
 ```bash
-brew install qemu aarch64-elf-gcc
+brew install qemu aarch64-elf-gcc xorriso mtools
 cd ribos1
-make CROSS=aarch64-elf-
+make CROSS=aarch64-elf- iso      # then open build/arm64/ribos-arm64.iso in UTM
 make CROSS=aarch64-elf- run
 # optional, not tested yet: run at hardware speed with Apple's hypervisor
 make CROSS=aarch64-elf- run QEMU_EXTRA="-accel hvf -cpu host"
@@ -74,23 +106,10 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -m 256 -kernel build/arm64/ribos.img
   -rtc base=localtime -serial stdio
 ```
 
-RibOS needs `-device ramfb` for its display and virtio-**mmio** devices
-(the `-device virtio-*-device` names, not the `-pci` ones). The kernel log
-goes to the serial port.
-
-### UTM on an Apple silicon Mac
-
-This has not been tested in UTM yet. UTM runs QEMU's `virt` machine, so
-this set-up should work:
-
-1. Create a new virtual machine: **Virtualize** (or **Emulate**), then
-   **Linux**, and tick **Boot from kernel image**.
-2. Choose `build/arm64/ribos.img` as the kernel. Leave the initial ramdisk
-   empty.
-3. Before starting it, open the VM's settings. Under **QEMU** → **Arguments**,
-   add:
-   `-device ramfb -device virtio-keyboard-device -device virtio-tablet-device -netdev user,id=n1 -device virtio-net-device,netdev=n1`
-4. Turn off UTM's USB input under **Input**: RibOS has no USB driver yet.
+RibOS also works with the PCI versions of these devices
+(`virtio-gpu-pci`, `virtio-keyboard-pci`, ...) and with USB input
+(`-device qemu-xhci -device usb-kbd -device usb-tablet`). The kernel log goes
+to the serial port.
 
 ## Build and run (x86 PCs)
 
@@ -131,6 +150,7 @@ disk, format it from the Executive (**Special** → **Format disk...**) or with
 
 ```bash
 make test             # arm64: boot headless, open the Terminal, ping, screenshot
+make test-iso         # arm64: the same, booting the ISO through UEFI with UTM-like hardware
 make ARCH=x86 test
 ```
 
@@ -145,12 +165,14 @@ your own steps (see the top of the file).
 include/         shared headers: kernel.h, drivers.h, gui.h, net.h, fs.h, apps.h
 kernel/          kmain.c (shared start-up), mm.c (heap)
 lib/             string functions, printf, maths
-arch/arm64/      boot.S (Image header, EL2->EL1), vectors.S, mmu.c, gic.c,
-                 timer.c, fdt.c (device tree), arch.c (arch_start)
+arch/arm64/      boot.S (Image + PE/COFF header, relocation, EL2->EL1), efi.c
+                 (UEFI hand-over), vectors.S, mmu.c, gic.c, timer.c, fdt.c
+                 (device tree), acpi.c, arch.c (arch_start)
 arch/x86/        boot.asm (Multiboot), cpu.asm, gdt.c, interrupts.c, paging.c,
                  timer.c (PIT), arch.c, GRUB config
 drivers/common/  keyboard translation and input queues, disk registry, calendar
-drivers/virt/    arm64 virt machine: pl011, pl031, psci, ramfb, virtio*.c
+drivers/virt/    arm64 virt machine: pci, xhci (USB keyboard/mouse/tablet),
+                 virtio*.c (core, input, net, blk, gpu), ramfb, pl011, pl031, psci
 drivers/pc/      x86 PC: pci, bga, ps2kbd, ps2mouse, ata, e1000, rtl8139, cmos
 net/             Ethernet/ARP/IPv4/ICMP/UDP (net.c), dhcp.c, dns.c
 fs/              RibFS
@@ -160,11 +182,15 @@ apps/            the programs; registry.c lists them
 tools/           qemu-test.py, mkdisk.py, psf2c.py (font converter)
 ```
 
-Start-up on arm64: the loader jumps to `_start` in `arch/arm64/boot.S` with
-the device tree address in `x0`. The boot code parks the other CPUs, drops
-from EL2 to EL1 if needed, installs the exception vectors and clears `.bss`.
-`arch_start()` then turns on the MMU, reads the device tree and starts the
-interrupt controller. After that `kmain()` is the same for both
+Start-up on arm64: UEFI firmware calls `efi_entry` (from the ISO's
+`\EFI\BOOT\BOOTAA64.EFI`). It relocates the kernel, records the framebuffer,
+memory map, ACPI tables and device tree in `efi.c`, and leaves the firmware
+(ExitBootServices). Then it writes the kernel back to memory, turns the MMU
+off and jumps to `entry`. That is where a Linux-style loader such as
+`qemu -kernel` starts too, with the device tree address in `x0`. The boot code
+parks the other CPUs, drops from EL2 to EL1 if needed, installs the exception
+vectors and clears `.bss`. `arch_start()` then turns on the MMU, reads the
+device tree or ACPI tables and starts the interrupt controller. After that `kmain()` is the same for both
 architectures: heap, timer, devices, display, splash screen, file system,
 network, desktop.
 
@@ -180,8 +206,9 @@ These are good next steps:
   user mode or system calls yet.
 * One CPU core. Devices other than the timer are polled from the event loop.
 * No TCP yet, so no web browsing. UDP, DNS, DHCP and ping work.
-* arm64: no PCI yet, so only virtio-mmio devices and ramfb work. The kernel
-  expects RAM at `0x40000000`, as on QEMU's virt machine.
+* arm64 targets QEMU's virt machine (and UTM, which uses it). USB hubs and
+  USB storage aren't supported, and UTM's "Apple Virtualization" mode hasn't
+  been tried.
 * x86: 32-bit only, BIOS boot (no UEFI).
 * RibFS keeps the whole file system in memory and rewrites it on every save
   (up to 2 MB).

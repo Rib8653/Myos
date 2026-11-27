@@ -3,10 +3,15 @@
 #   make                 build for arm64 (default): build/arm64/ribos.img
 #   make run             boot it in QEMU's "virt" machine (ramfb display,
 #                        virtio keyboard/tablet/network/disk)
+#   make iso             build/arm64/ribos-arm64.iso: a UEFI bootable CD image
+#                        (for UTM on Apple silicon Macs, or any arm64 UEFI VM)
+#   make run-iso         boot the ISO in QEMU with UEFI firmware and UTM's
+#                        default devices (USB keyboard/tablet, virtio-gpu, ...)
 #   make ARCH=x86        build for 32-bit PCs: build/x86/kernel.elf
 #   make ARCH=x86 iso    bootable CD/USB image with GRUB
 #   make ARCH=x86 run    boot it in QEMU (PC with e1000 network card)
 #   make test            headless boot test, screenshots in build/<arch>/test/
+#   make test-iso        arm64: the same, booting the ISO through UEFI
 #   make clean
 #
 # Extra QEMU options go in QEMU_EXTRA, e.g. on an Apple silicon Mac:
@@ -26,8 +31,9 @@ ifeq ($(ARCH),arm64)
   CC       := $(CROSS)gcc
   LD       := $(CROSS)ld
   OBJCOPY  := $(CROSS)objcopy
-  CFLAGS   := $(CFLAGS_COMMON) -march=armv8-a -mno-outline-atomics -fno-math-errno \
-              -Iarch/arm64/include -Idrivers/virt
+  CFLAGS   := $(filter-out -fno-pie -fno-pic,$(CFLAGS_COMMON)) -fpie -march=armv8-a \
+              -mno-outline-atomics -fno-math-errno -Iarch/arm64/include -Idrivers/virt
+  LDFLAGS_ARCH := -pie --no-dynamic-linker -z notext
   ARCH_DIRS := arch/arm64 drivers/virt
   LDSCRIPT := arch/arm64/linker.ld
   TARGET   := $(OUT)/ribos.img
@@ -45,6 +51,7 @@ else ifeq ($(ARCH),x86)
               -Iarch/x86/include -Idrivers/pc
   ARCH_DIRS := arch/x86 drivers/pc
   LDSCRIPT := arch/x86/linker.ld
+  LDFLAGS_ARCH := -m elf_i386
   TARGET   := $(OUT)/kernel.elf
   QEMU     := qemu-system-i386
   QEMU_RUN := $(QEMU) -m 128 -vga std -kernel $(OUT)/kernel.elf -nic user,model=e1000 \
@@ -59,13 +66,12 @@ SRC_ASM := $(foreach d,$(ARCH_DIRS),$(wildcard $(d)/*.asm))
 OBJ     := $(patsubst %.c,$(OUT)/%.o,$(SRC_C)) $(patsubst %.S,$(OUT)/%.S.o,$(SRC_S)) \
            $(patsubst %.asm,$(OUT)/%.asm.o,$(SRC_ASM))
 
-.PHONY: all iso run test clean
+.PHONY: all iso run run-iso test test-iso clean
 
 all: $(TARGET)
 
 $(OUT)/kernel.elf: $(OBJ) $(LDSCRIPT)
-	$(LD) -T $(LDSCRIPT) -nostdlib -z max-page-size=0x1000 -z noexecstack $(if $(filter x86,$(ARCH)),-m elf_i386) \
-	      -o $@ $(OBJ)
+	$(LD) -T $(LDSCRIPT) -nostdlib -z max-page-size=0x1000 -z noexecstack $(LDFLAGS_ARCH) -o $@ $(OBJ)
 	@echo "Built $@"
 
 $(OUT)/ribos.img: $(OUT)/kernel.elf
@@ -88,7 +94,30 @@ $(OUT)/disk.img:
 	@mkdir -p $(OUT)
 	python3 tools/mkdisk.py $@ 8
 
-iso: $(OUT)/ribos1.iso
+ifeq ($(ARCH),arm64)
+ISO := $(OUT)/ribos-arm64.iso
+UEFI_CODE ?= $(firstword $(wildcard /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
+                                    /opt/homebrew/share/qemu/edk2-aarch64-code.fd /usr/local/share/qemu/edk2-aarch64-code.fd))
+else
+ISO := $(OUT)/ribos1.iso
+endif
+
+iso: $(ISO)
+
+# UEFI looks for \EFI\BOOT\BOOTAA64.EFI on a FAT "EFI system partition";
+# on a CD that partition is a floppy-sized image pointed to by El Torito.
+$(OUT)/ribos-arm64.iso: $(OUT)/ribos.img README.md
+	rm -rf $(OUT)/isodir $(OUT)/efiboot.img
+	mkdir -p $(OUT)/isodir/EFI/BOOT
+	cp $(OUT)/ribos.img $(OUT)/isodir/EFI/BOOT/BOOTAA64.EFI
+	cp README.md $(OUT)/isodir/README.MD
+	mformat -i $(OUT)/efiboot.img -C -f 2880 -v RIBOS ::
+	mmd -i $(OUT)/efiboot.img ::/EFI ::/EFI/BOOT
+	mcopy -i $(OUT)/efiboot.img $(OUT)/ribos.img ::/EFI/BOOT/BOOTAA64.EFI
+	cp $(OUT)/efiboot.img $(OUT)/isodir/efiboot.img
+	xorriso -as mkisofs -quiet -o $@ -V RIBOS1 -J -R -e efiboot.img -no-emul-boot \
+	        -isohybrid-gpt-basdat $(OUT)/isodir
+	@echo "Built $@"
 
 $(OUT)/ribos1.iso: $(OUT)/kernel.elf arch/x86/grub/grub.cfg
 	rm -rf $(OUT)/isodir
@@ -101,8 +130,26 @@ $(OUT)/ribos1.iso: $(OUT)/kernel.elf arch/x86/grub/grub.cfg
 run: $(TARGET) $(OUT)/disk.img
 	$(QEMU_RUN)
 
+# Roughly what UTM gives an arm64 Linux VM: UEFI, USB keyboard and tablet on
+# an xHCI controller, a virtio-gpu display, virtio network and disk on PCI,
+# and the ISO as a USB CD drive.
+run-iso: $(ISO) $(OUT)/disk.img
+	cp $(dir $(UEFI_CODE))$(subst CODE,VARS,$(notdir $(UEFI_CODE))) $(OUT)/efivars.fd 2>/dev/null || \
+	    dd if=/dev/zero of=$(OUT)/efivars.fd bs=1M count=64
+	$(QEMU) -M virt -cpu cortex-a72 -m 1024 \
+	    -drive if=pflash,format=raw,readonly=on,file=$(UEFI_CODE) -drive if=pflash,format=raw,file=$(OUT)/efivars.fd \
+	    -device virtio-gpu-pci -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0 -device usb-tablet,bus=usb.0 \
+	    -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
+	    -drive if=none,id=cd,media=cdrom,readonly=on,file=$(ISO) -device usb-storage,drive=cd,bus=usb.0,bootindex=0 \
+	    -drive if=none,id=hd0,format=raw,file=$(OUT)/disk.img -device virtio-blk-pci,drive=hd0 \
+	    -rtc base=localtime -serial stdio $(QEMU_EXTRA)
+
 test: $(TARGET)
 	python3 tools/qemu-test.py --arch $(ARCH) $(TARGET) $(OUT)/test
+
+# arm64: boot the ISO through UEFI with UTM's default devices
+test-iso: $(ISO)
+	python3 tools/qemu-test.py --arch arm64 --uefi --devices utm $(ISO) $(OUT)/test-iso
 
 clean:
 	rm -rf build

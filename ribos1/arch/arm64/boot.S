@@ -1,29 +1,89 @@
-/* RibOS 1.0 - arm64 entry point.
+/* RibOS 1.0 - arm64 entry points.
  *
  * The image starts with the standard arm64 Linux "Image" header, so any
- * loader that can start a Linux kernel (QEMU -kernel, U-Boot booti, UTM's
- * "boot from kernel image") can start RibOS. The loader passes the address
- * of the flattened device tree in x0. */
+ * loader that can start a Linux kernel (QEMU -kernel, U-Boot booti) can start
+ * RibOS, and that header doubles as a PE/COFF header ("MZ", like Linux's EFI
+ * stub), so UEFI firmware can start the very same file as BOOTAA64.EFI.
+ *
+ * The kernel is position independent: it is linked at address 0 and
+ * relocate() fixes up its absolute pointers for wherever it was loaded. */
 
-.section .text.boot, "ax"
+#define R_AARCH64_RELATIVE 1027
+
+.section .text.head, "ax"
 .global _start
 _start:
-    b       entry                   /* code0 */
-    .long   0                       /* code1 */
-    .quad   0x80000                 /* text_offset: load at RAM base + 512 KiB */
+    .long   0x91005a4d              /* "MZ" (and a harmless add x13, x18, #0x16) */
+    b       entry                   /* Linux-style entry, device tree in x0 */
+    .quad   0x80000                 /* text_offset */
     .quad   _kernel_size            /* image_size, including .bss */
-    .quad   0x2                     /* flags: little endian, 4 KiB pages */
+    .quad   0xA                     /* flags: little endian, 4 KiB pages, load anywhere */
     .quad   0, 0, 0                 /* reserved */
     .ascii  "ARM\x64"               /* magic */
-    .long   0                       /* reserved (PE header offset) */
+    .long   pe_header - _start      /* where the PE header is */
 
+/* ---- PE/COFF header for UEFI ------------------------------------------- */
+pe_header:
+    .ascii  "PE\0\0"
+    .short  0xAA64                  /* machine: arm64 */
+    .short  2                       /* number of sections */
+    .long   0                       /* time stamp */
+    .long   0, 0                    /* symbol table */
+    .short  section_table - optional_header
+    .short  0x0206                  /* executable, line numbers and debug info stripped */
+optional_header:
+    .short  0x020B                  /* PE32+ */
+    .byte   2, 20                   /* linker version */
+    .long   __pe_text_size          /* size of code */
+    .long   __pe_data_size          /* size of initialised data */
+    .long   0                       /* size of uninitialised data */
+    .long   efi_entry - _start      /* entry point */
+    .long   __pe_header_size        /* base of code */
+    .quad   0                       /* image base (we relocate ourselves) */
+    .long   4096                    /* section alignment */
+    .long   512                     /* file alignment */
+    .short  0, 0, 0, 0, 0, 0        /* OS, image and subsystem versions */
+    .long   0                       /* Win32 version */
+    .long   _kernel_size            /* size of image */
+    .long   __pe_header_size        /* size of headers */
+    .long   0                       /* checksum */
+    .short  10                      /* subsystem: EFI application */
+    .short  0                       /* DLL characteristics */
+    .quad   0, 0, 0, 0              /* stack and heap reserve/commit */
+    .long   0                       /* loader flags */
+    .long   6                       /* number of data directories */
+    .quad   0, 0, 0, 0, 0, 0        /* no exports, imports, resources, relocations, ... */
+section_table:
+    .ascii  ".text\0\0\0"
+    .long   __pe_text_size          /* virtual size */
+    .long   __pe_header_size        /* virtual address */
+    .long   __pe_text_size          /* size of raw data */
+    .long   __pe_header_size        /* pointer to raw data */
+    .long   0, 0
+    .short  0, 0
+    .long   0x60000020              /* code, execute, read */
+    .ascii  ".data\0\0\0"
+    .long   __pe_data_vsize         /* virtual size, including .bss */
+    .long   __pe_data_start         /* virtual address */
+    .long   __pe_data_size          /* size of raw data */
+    .long   __pe_data_start         /* pointer to raw data */
+    .long   0, 0
+    .short  0, 0
+    .long   0xC0000040              /* initialised data, read, write */
+
+/* ---- common start-up -------------------------------------------------------
+ * Code must not live in the header page: UEFI maps the headers non-executable. */
+.section .text.boot, "ax"
 entry:
-    mov     x19, x0                 /* device tree */
+    msr     daifset, #0xF
+    mov     x19, x0                 /* device tree (or 0) */
 
     /* only the first CPU starts RibOS, the others sleep */
     mrs     x1, mpidr_el1
     and     x1, x1, #0xFF
     cbnz    x1, park
+
+    bl      relocate
 
     /* if we were started in EL2 (hypervisor mode), drop to EL1 */
     mrs     x1, CurrentEL
@@ -53,17 +113,21 @@ entry:
     eret
 
 at_el1:
-    ldr     x1, =stack_top
+    adrp    x1, stack_top
+    add     x1, x1, :lo12:stack_top
     mov     sp, x1
     mov     x1, #(3 << 20)          /* CPACR_EL1.FPEN: allow FP/SIMD */
     msr     cpacr_el1, x1
     isb
-    ldr     x1, =vectors
+    adrp    x1, vectors
+    add     x1, x1, :lo12:vectors
     msr     vbar_el1, x1
     isb
 
-    ldr     x1, =__bss_start        /* clear .bss */
-    ldr     x2, =__bss_end
+    adrp    x1, __bss_start         /* clear .bss */
+    add     x1, x1, :lo12:__bss_start
+    adrp    x2, __bss_end
+    add     x2, x2, :lo12:__bss_end
 2:  cmp     x1, x2
     b.hs    3f
     str     xzr, [x1], #8
@@ -74,6 +138,76 @@ at_el1:
 park:
     wfe
     b       park
+
+/* Apply R_AARCH64_RELATIVE fix-ups: *(base + offset) = base + addend.
+ * Running it twice is harmless. Clobbers x0-x5. */
+relocate:
+    adr     x0, _start
+    adrp    x1, __rela_start
+    add     x1, x1, :lo12:__rela_start
+    adrp    x2, __rela_end
+    add     x2, x2, :lo12:__rela_end
+1:  cmp     x1, x2
+    b.hs    2f
+    ldp     x3, x4, [x1], #16       /* r_offset, r_info */
+    ldr     x5, [x1], #8            /* r_addend */
+    cmp     w4, #R_AARCH64_RELATIVE
+    b.ne    1b
+    add     x5, x5, x0
+    str     x5, [x0, x3]
+    b       1b
+2:  ret
+
+/* ---- UEFI entry: efi_entry(ImageHandle, SystemTable) ------------------- */
+.global efi_entry
+efi_entry:
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x0, x1, [sp, #16]
+    bl      relocate
+    ldp     x0, x1, [sp, #16]
+    bl      efi_main                /* only returns on failure */
+    ldp     x29, x30, [sp], #32
+    ret
+
+/* efi_enter_kernel(dtb, image_start, image_end): called after
+ * ExitBootServices. Writes the image back to memory, turns the firmware's MMU
+ * and caches off, and enters RibOS the same way a Linux-style loader would. */
+.global efi_enter_kernel
+efi_enter_kernel:
+    msr     daifset, #0xF
+    mov     x19, x0
+    mrs     x3, ctr_el0             /* smallest data cache line */
+    ubfx    x3, x3, #16, #4
+    mov     x4, #4
+    lsl     x4, x4, x3
+    sub     x5, x4, #1
+    bic     x1, x1, x5
+1:  dc      civac, x1
+    add     x1, x1, x4
+    cmp     x1, x2
+    b.lo    1b
+    dsb     sy
+    mrs     x1, CurrentEL
+    cmp     x1, #(2 << 2)
+    b.eq    2f
+    mrs     x1, sctlr_el1
+    bic     x1, x1, #1
+    bic     x1, x1, #(1 << 2)
+    bic     x1, x1, #(1 << 12)
+    msr     sctlr_el1, x1
+    b       3f
+2:  mrs     x1, sctlr_el2
+    bic     x1, x1, #1
+    bic     x1, x1, #(1 << 2)
+    bic     x1, x1, #(1 << 12)
+    msr     sctlr_el2, x1
+3:  isb
+    ic      iallu
+    dsb     nsh
+    isb
+    mov     x0, x19
+    b       entry
 
 .section .bss
 .balign 16

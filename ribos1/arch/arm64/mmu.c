@@ -1,18 +1,22 @@
 /* RibOS 1.0 - arm64 MMU set-up.
  *
  * Like the x86 port, RibOS identity maps memory (virtual == physical), here
- * with 1 GiB blocks in a single level-1 table (4 KiB granule, 39-bit
- * addresses). The first GiB holds the devices on QEMU's virt machine and is
- * mapped as Device memory; RAM above it is normal, cacheable memory. The MMU
- * has to be on before any C code does unaligned accesses: with it off, every
- * access is a Device access and unaligned ones fault. */
+ * with 1 GiB blocks covering the first TiB (4 KiB granule, 40-bit
+ * addresses: one level-0 table and two level-1 tables). On QEMU's virt
+ * machine the first GiB holds the devices and is mapped as Device memory, RAM
+ * starts at 1 GiB and is normal cacheable memory, and from 256 GiB up lie the
+ * PCI Express configuration space and memory windows (Device memory again).
+ * The MMU has to be on before C code does unaligned accesses: with it off,
+ * every access is a Device access and unaligned ones fault. */
 #include "arm64.h"
 
-static uint64_t l1_table[512] __attribute__((aligned(4096)));
+static uint64_t l0_table[512] __attribute__((aligned(4096)));
+static uint64_t l1_tables[2][512] __attribute__((aligned(4096)));
 
 #define ATTR_DEVICE 0               /* MAIR index 0: Device-nGnRnE */
 #define ATTR_NORMAL 1               /* MAIR index 1: Normal, write-back cacheable */
 #define BLOCK       0x1
+#define TABLE       0x3
 #define AF          (1ULL << 10)
 #define SH_INNER    (3ULL << 8)
 #define PXN         (1ULL << 53)
@@ -20,18 +24,20 @@ static uint64_t l1_table[512] __attribute__((aligned(4096)));
 
 void mmu_init(void)
 {
-    for (uint64_t i = 0; i < 512; i++) {
+    for (uint64_t i = 0; i < 1024; i++) {
         uint64_t addr = i << 30;
         bool ram = i >= 1 && i < 256;
-        l1_table[i] = addr | BLOCK | AF |
-                      (ram ? (ATTR_NORMAL << 2) | SH_INNER : (ATTR_DEVICE << 2) | PXN | UXN);
+        l1_tables[i / 512][i % 512] = addr | BLOCK | AF |
+            (ram ? (ATTR_NORMAL << 2) | SH_INNER : (ATTR_DEVICE << 2) | PXN | UXN);
     }
+    l0_table[0] = (uint64_t)l1_tables[0] | TABLE;
+    l0_table[1] = (uint64_t)l1_tables[1] | TABLE;
 
     uint64_t mair = (0x00ULL << (8 * ATTR_DEVICE)) | (0xFFULL << (8 * ATTR_NORMAL));
     uint64_t parange = sysreg_read(id_aa64mmfr0_el1) & 0xF;
     if (parange > 5)
         parange = 5;
-    uint64_t tcr = 25                   /* T0SZ: 39-bit addresses */
+    uint64_t tcr = 24                   /* T0SZ: 40-bit addresses */
                  | (1ULL << 8)          /* IRGN0: write-back */
                  | (1ULL << 10)         /* ORGN0: write-back */
                  | (3ULL << 12)         /* SH0: inner shareable */
@@ -41,7 +47,7 @@ void mmu_init(void)
 
     sysreg_write(mair_el1, mair);
     sysreg_write(tcr_el1, tcr);
-    sysreg_write(ttbr0_el1, (uint64_t)l1_table);
+    sysreg_write(ttbr0_el1, (uint64_t)l0_table);
     __asm__ volatile("dsb ish; tlbi vmalle1; dsb ish; isb" ::: "memory");
 
     uint64_t sctlr = sysreg_read(sctlr_el1);

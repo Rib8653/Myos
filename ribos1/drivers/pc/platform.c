@@ -32,6 +32,8 @@ bool display_init(fb_info_t *fb, int want_w, int want_h)
     return false;
 }
 
+void display_flush(int x, int y, int w, int h) { /* the framebuffer is the screen */ }
+
 const char *input_init(void)
 {
     kbd_init();

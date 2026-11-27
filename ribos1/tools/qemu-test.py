@@ -4,11 +4,19 @@ input through the QEMU monitor (and QMP) and saves screenshots.
 
     tools/qemu-test.py --arch arm64 build/arm64/ribos.img build/arm64/test
     tools/qemu-test.py --arch x86 build/x86/kernel.elf out --script steps.txt
+    tools/qemu-test.py --arch arm64 --uefi --devices utm build/arm64/ribos-arm64.iso out
 
-Script lines:  wait <seconds> | keys <text> | key <qemu-key> | move <x> <y>
+--uefi boots an ISO through UEFI firmware. --devices picks the hardware:
+"mmio" (virtio-mmio devices and ramfb, the default), "pci" (virtio-gpu,
+keyboard, tablet, network and disk on PCI) or "utm" (what UTM gives an arm64
+VM: USB keyboard/tablet on xHCI, virtio-gpu, virtio-net/blk on PCI).
+
+Script lines:  wait <seconds> | desktop (wait until RibOS shows its desktop)
+               | keys <text> | key <qemu-key> | move <x> <y>
                | click [x y] | dblclick [x y] | drag x1 y1 x2 y2 | shot <name>
 """
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -24,6 +32,9 @@ KEYMAP = {
     "]": "bracket_right", "`": "grave_accent", ":": "shift-semicolon", "+": "shift-equal",
     "*": "shift-8", "_": "shift-minus", "?": "shift-slash", "!": "shift-1", "(": "shift-9",
     ")": "shift-0", '"': "shift-apostrophe", ">": "shift-dot", "<": "shift-comma",
+    "~": "shift-grave_accent", "|": "shift-backslash", "{": "shift-bracket_left",
+    "}": "shift-bracket_right", "@": "shift-2", "#": "shift-3", "$": "shift-4", "%": "shift-5",
+    "^": "shift-6", "&": "shift-7",
 }
 
 
@@ -32,11 +43,12 @@ SCREEN_W, SCREEN_H = 800, 600
 
 class Qemu:
     def __init__(self, kernel, outdir, arch="arm64", nic=None, disk=None, machine="virt",
-                 cpu="cortex-a72", extra=()):
+                 cpu="cortex-a72", extra=(), uefi=False, devices="mmio"):
         self.arch = arch
         self.outdir = outdir
         os.makedirs(outdir, exist_ok=True)
         self.tmp = tempfile.mkdtemp(prefix="ribos-")
+        self.uefi = uefi
         self.sock_path = os.path.join(self.tmp, "monitor.sock")
         self.qmp_path = os.path.join(self.tmp, "qmp.sock")
         self.serial = os.path.join(outdir, "serial.log")
@@ -44,13 +56,44 @@ class Qemu:
                   "-monitor", "unix:%s,server,nowait" % self.sock_path,
                   "-qmp", "unix:%s,server,nowait" % self.qmp_path, "-no-reboot"]
         if arch == "arm64":
-            cmd = ["qemu-system-aarch64", "-M", machine, "-cpu", cpu, "-m", "256",
-                   "-kernel", kernel, "-device", "ramfb",
-                   "-device", "virtio-keyboard-device", "-device", "virtio-tablet-device",
-                   "-netdev", "user,id=net0", "-device", "virtio-net-device,netdev=net0"]
-            if disk:
-                cmd += ["-drive", "file=%s,if=none,format=raw,id=hd0" % disk,
-                        "-device", "virtio-blk-device,drive=hd0"]
+            cmd = ["qemu-system-aarch64", "-M", machine, "-cpu", cpu, "-m", "1024" if uefi else "256",
+                   "-device", "qemu-xhci,id=usb"]
+            if uefi:
+                code = next(iter(sorted(glob.glob("/usr/share/AAVMF/AAVMF_CODE.fd") +
+                                        glob.glob("/usr/share/qemu-efi-aarch64/QEMU_EFI.fd") +
+                                        glob.glob("/opt/homebrew/share/qemu/edk2-aarch64-code.fd"))), None)
+                if not code:
+                    sys.exit("no arm64 UEFI firmware found (install qemu-efi-aarch64)")
+                varsfile = os.path.join(self.tmp, "vars.fd")
+                with open(varsfile, "wb") as f:
+                    f.truncate(os.path.getsize(code))
+                cmd += ["-drive", "if=pflash,format=raw,readonly=on,file=" + code,
+                        "-drive", "if=pflash,format=raw,file=" + varsfile,
+                        "-drive", "if=none,id=cd,media=cdrom,readonly=on,file=" + kernel,
+                        "-device", "usb-storage,drive=cd,bus=usb.0,bootindex=0"]
+            else:
+                cmd += ["-kernel", kernel]
+            if devices == "pci":
+                cmd += ["-device", "virtio-gpu-pci", "-device", "virtio-keyboard-pci",
+                        "-device", "virtio-tablet-pci",
+                        "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0"]
+                if disk:
+                    cmd += ["-drive", "file=%s,if=none,format=raw,id=hd0" % disk,
+                            "-device", "virtio-blk-pci,drive=hd0"]
+            elif devices == "utm":
+                cmd += ["-device", "virtio-gpu-pci", "-device", "usb-kbd,bus=usb.0",
+                        "-device", "usb-tablet,bus=usb.0",
+                        "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0"]
+                if disk:
+                    cmd += ["-drive", "file=%s,if=none,format=raw,id=hd0" % disk,
+                            "-device", "virtio-blk-pci,drive=hd0"]
+            else:
+                cmd += ["-device", "ramfb",
+                        "-device", "virtio-keyboard-device", "-device", "virtio-tablet-device",
+                        "-netdev", "user,id=net0", "-device", "virtio-net-device,netdev=net0"]
+                if disk:
+                    cmd += ["-drive", "file=%s,if=none,format=raw,id=hd0" % disk,
+                            "-device", "virtio-blk-device,drive=hd0"]
         else:
             cmd = ["qemu-system-i386", "-m", "128", "-vga", "std", "-kernel", kernel,
                    "-nic", "user,model=%s" % (nic or "e1000")]
@@ -183,6 +226,20 @@ class Qemu:
             shutil.copy(ppm, os.path.join(self.outdir, name + ".ppm"))
         print("screenshot:", png)
 
+    def wait_desktop(self, timeout=180):
+        """Wait for the log line printed just before the desktop appears."""
+        start = time.time()
+        while time.time() - start < timeout:
+            try:
+                if "Starting the RibOS desktop" in open(self.serial, errors="replace").read():
+                    time.sleep(3)           # splash screen fade-out and first paint
+                    return
+            except OSError:
+                pass
+            if self.proc.poll() is not None:
+                return
+            time.sleep(0.5)
+
     def close(self):
         try:
             self.cmd("quit")
@@ -194,7 +251,7 @@ class Qemu:
 
 # Boot, open the Terminal from the Executive and use the network.
 DEFAULT_SCRIPT = """
-wait 7
+desktop
 shot 01-desktop
 dblclick 510 92
 wait 1
@@ -215,6 +272,8 @@ def run_script(q, script):
         op, arg = parts[0], parts[1] if len(parts) > 1 else ""
         if op == "wait":
             time.sleep(float(arg))
+        elif op == "desktop":
+            q.wait_desktop()
         elif op == "keys":
             q.type(arg)
         elif op == "key":
@@ -243,10 +302,12 @@ def main():
     ap.add_argument("--machine", default="virt", help="arm64 machine, e.g. virt,gic-version=3")
     ap.add_argument("--cpu", default="cortex-a72")
     ap.add_argument("--qemu-arg", action="append", default=[], help="extra QEMU argument (repeatable)")
+    ap.add_argument("--uefi", action="store_true", help="arm64: boot the given ISO with UEFI firmware")
+    ap.add_argument("--devices", default="mmio", choices=["mmio", "pci", "utm"])
     args = ap.parse_args()
     script = open(args.script).read() if args.script else DEFAULT_SCRIPT
     q = Qemu(args.kernel, args.outdir, arch=args.arch, nic=args.nic, disk=args.disk,
-             machine=args.machine, cpu=args.cpu, extra=args.qemu_arg)
+             machine=args.machine, cpu=args.cpu, extra=args.qemu_arg, uefi=args.uefi, devices=args.devices)
     try:
         run_script(q, script)
     finally:

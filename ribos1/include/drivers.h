@@ -48,11 +48,13 @@ bool mouse_pending(void);
 typedef struct fb_info {
     uintptr_t   addr;
     uint32_t    width, height, pitch, bpp;
+    bool        swap_rb;            /* 32 bpp with red in the low byte */
     const char *driver;
 } fb_info_t;
 
 void        platform_init(void);                       /* bus scans, early devices */
 bool        display_init(fb_info_t *fb, int want_w, int want_h);
+void        display_flush(int x, int y, int w, int h);  /* after the framebuffer changed */
 const char *input_init(void);                          /* returns a description */
 void        input_poll(void);                          /* polled input devices */
 void        net_probe(void);                           /* registers network cards */
@@ -75,6 +77,7 @@ void power_off(void);      /* returns if the machine could not be switched off *
 typedef struct blockdev {
     char     name[48];
     uint32_t sectors;                  /* 512-byte sectors */
+    bool     readonly;
     bool   (*read)(struct blockdev *b, uint32_t lba, uint32_t count, void *buf);
     bool   (*write)(struct blockdev *b, uint32_t lba, uint32_t count, const void *buf);
     void    *priv;

@@ -31,24 +31,40 @@ void arch_start(uintptr_t dtb)
 {
     mmu_init();
     virt_defaults();
-    if (!fdt_parse((const void *)dtb))
+    if (efi_boot.valid) {
+        /* UEFI hands over either a device tree or ACPI tables */
+        if (!(dtb && fdt_parse((const void *)dtb)) && efi_boot.rsdp)
+            acpi_parse(efi_boot.rsdp);
+    } else if (!fdt_parse((const void *)dtb)) {
         fdt_parse((const void *)0x40000000);      /* where QEMU puts it for ELF kernels */
+    }
     serial_set_base(plat.uart);
     serial_init();
-    kprintf("\nRibOS %s (arm64) starting, device tree %s at %p\n", RIBOS_VERSION,
-            plat.from_dtb ? "found" : "NOT found", (void *)dtb);
+    kprintf("\nRibOS %s (arm64) starting via %s, hardware described by %s\n", RIBOS_VERSION,
+            efi_boot.valid ? "UEFI" : "a Linux-style loader",
+            plat.from_dtb ? "a device tree" : plat.from_acpi ? "ACPI" : "nothing (assuming QEMU virt)");
 
     if (!strcmp(plat.model, "linux,dummy-virt"))
         strlcpy(plat.model, "QEMU virt machine", sizeof plat.model);
     strlcpy(boot_info.machine, plat.model, sizeof boot_info.machine);
     strlcpy(boot_info.cmdline, plat.bootargs, sizeof boot_info.cmdline);
-    strlcpy(boot_info.loader, "arm64 boot image", sizeof boot_info.loader);
     boot_info.safe_mode = strstr(boot_info.cmdline, "safe") != NULL;
-    boot_info.mem_kb = plat.mem_size / 1024;
-    boot_info.heap_start = ALIGN_UP((uintptr_t)kernel_end, 4096);
-    boot_info.heap_end = plat.mem_base + plat.mem_size;
-    if (boot_info.heap_end - plat.mem_base > (255ULL << 30))
-        boot_info.heap_end = plat.mem_base + (255ULL << 30);   /* what the MMU maps */
+    if (efi_boot.valid) {
+        /* use the largest free region in the firmware's memory map, so the
+         * firmware's own tables (ACPI, device tree) stay intact */
+        ksnprintf(boot_info.loader, sizeof boot_info.loader, "UEFI (%s)",
+                  efi_boot.vendor[0] ? efi_boot.vendor : "firmware");
+        boot_info.mem_kb = efi_boot.mem_bytes / 1024;
+        boot_info.heap_start = ALIGN_UP(efi_boot.heap_start, 4096);
+        boot_info.heap_end = efi_boot.heap_end;
+    } else {
+        strlcpy(boot_info.loader, "arm64 boot image", sizeof boot_info.loader);
+        boot_info.mem_kb = plat.mem_size / 1024;
+        boot_info.heap_start = ALIGN_UP((uintptr_t)kernel_end, 4096);
+        boot_info.heap_end = plat.mem_base + plat.mem_size;
+    }
+    if (boot_info.heap_end > (256ULL << 30))
+        boot_info.heap_end = 256ULL << 30;        /* what the MMU maps as RAM */
 
     gic_init();
     kmain();
