@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Clock. Its icon keeps ticking while it is minimized. */
+/* RibOS - Clock. Its icon keeps ticking while it is minimized. */
 #include "apps.h"
 
 typedef struct { int last_sec; } clock_t_;
@@ -74,5 +74,7 @@ window_t *clock_launch(const char *arg)
     w->on_tick = tick;
     w->on_icon_paint = icon_paint;
     w->on_destroy = destroy;
+    wm_set_client_size(w, 240, 270);
+    wm_move(w, scr_w - 280, 40);
     return w;
 }

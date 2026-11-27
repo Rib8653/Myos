@@ -1,4 +1,4 @@
-/* RibOS 1.0 - PS/2 mouse driver (standard 3-byte packets on IRQ 12). */
+/* RibOS - PS/2 mouse driver (standard 3-byte packets on IRQ 12). */
 #include "pc.h"
 
 static uint8_t packet[3];

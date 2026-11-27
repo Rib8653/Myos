@@ -1,4 +1,4 @@
-/* RibOS 1.0 - ARM Generic Interrupt Controller, versions 2 and 3.
+/* RibOS - ARM Generic Interrupt Controller, versions 2 and 3.
  * RibOS only needs one interrupt (the timer); other devices are polled. */
 #include "arm64.h"
 

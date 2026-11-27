@@ -1,4 +1,4 @@
-/* RibOS 1.0 - power control through PSCI firmware calls. */
+/* RibOS - power control through PSCI firmware calls. */
 #include "virt.h"
 
 #define PSCI_SYSTEM_OFF   0x84000008

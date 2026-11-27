@@ -1,4 +1,4 @@
-/* RibOS 1.0 - the architecture independent part of start-up.
+/* RibOS - the architecture independent part of start-up.
  * arch_start() (arch/<arch>/arch.c) has already set up the CPU, the MMU and
  * boot_info; from here on everything is shared between x86 and arm64. */
 #include "kernel.h"
@@ -58,6 +58,7 @@ void kmain(void)
     boot_log("Input: %s", input_init());
     block_probe();
     fs_init();
+    settings_load();
     boot_log("Disk: %s", fs_disk_status());
     net_init();
     if (net_if) {
@@ -74,6 +75,6 @@ void kmain(void)
     window_t *clock = app_run("CLOCK.EXE", NULL);
     if (clock)
         wm_minimize(clock);
-    app_run("EXECUTIVE.EXE", NULL);
+    app_run("PROGMAN.EXE", NULL);
     wm_run();
 }

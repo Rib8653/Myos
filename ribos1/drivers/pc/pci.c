@@ -1,4 +1,4 @@
-/* RibOS 1.0 - PCI bus enumeration (configuration mechanism #1). */
+/* RibOS - PCI bus enumeration (configuration mechanism #1). */
 #include "pc.h"
 
 #define MAX_DEVICES 64

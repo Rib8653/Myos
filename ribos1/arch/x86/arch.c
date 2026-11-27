@@ -1,4 +1,4 @@
-/* RibOS 1.0 - x86 start-up: read the Multiboot information, set up the
+/* RibOS - x86 start-up: read the Multiboot information, set up the
  * CPU tables and hand over to the architecture independent kmain(). */
 #include "x86.h"
 #include "drivers.h"

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - kernel heap: a first-fit allocator with block coalescing. */
+/* RibOS - kernel heap: a first-fit allocator with block coalescing. */
 #include "kernel.h"
 
 #define BLOCK_MAGIC 0x52494230   /* "RIB0" */

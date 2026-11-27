@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Network: adapter status and simple tools. */
+/* RibOS - Network: adapter status and simple tools. */
 #include "apps.h"
 #include "net.h"
 
@@ -201,5 +201,6 @@ window_t *netapp_launch(const char *arg)
     w->on_tick = tick;
     w->on_destroy = destroy;
     icmp_add_ping_handler(ping_reply, w);
+    wm_set_client_size(w, 520, 340);
     return w;
 }

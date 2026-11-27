@@ -1,4 +1,4 @@
-/* RibOS 1.0 - network core: Ethernet, ARP, IPv4, ICMP and UDP. */
+/* RibOS - network core: Ethernet, ARP, IPv4, ICMP and UDP. */
 #include "net.h"
 #include "drivers.h"
 

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Realtek RTL8139 network driver (polled). */
+/* RibOS - Realtek RTL8139 network driver (polled). */
 #include "pc.h"
 #include "net.h"
 

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - definitions private to the x86 port. */
+/* RibOS - definitions private to the x86 port. */
 #pragma once
 #include "kernel.h"
 

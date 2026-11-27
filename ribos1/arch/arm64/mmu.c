@@ -1,4 +1,4 @@
-/* RibOS 1.0 - arm64 MMU set-up.
+/* RibOS - arm64 MMU set-up.
  *
  * Like the x86 port, RibOS identity maps memory (virtual == physical), here
  * with 1 GiB blocks covering the first TiB (4 KiB granule, 40-bit

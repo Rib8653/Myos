@@ -1,9 +1,9 @@
-# Build and boot-test RibOS 1.0 (the from-scratch OS in ribos1/) for arm64
+# Build and boot-test RibOS (the from-scratch OS in ribos1/) for arm64
 # and x86. Runs on every push that touches ribos1/, and on demand from the
 # Actions tab. The ISOs (ribos-arm64.iso for UTM on Apple silicon Macs,
 # ribos1.iso for PCs), the kernels and the test screenshots are attached to
 # each run as artifacts.
-name: Build RibOS 1.0
+name: Build RibOS
 
 on:
   push:

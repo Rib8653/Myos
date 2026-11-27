@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Bochs Graphics Adapter driver.
+/* RibOS - Bochs Graphics Adapter driver.
  * The "DISPI" interface is implemented by QEMU's standard VGA, Bochs and
  * VirtualBox's VBoxVGA, and gives us a linear 32-bit framebuffer. */
 #include "pc.h"

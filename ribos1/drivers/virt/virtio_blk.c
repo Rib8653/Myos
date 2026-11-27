@@ -1,4 +1,4 @@
-/* RibOS 1.0 - virtio disk. Requests are issued one at a time and polled. */
+/* RibOS - virtio disk. Requests are issued one at a time and polled. */
 #include "virt.h"
 
 #define F_RO (1ULL << 5)

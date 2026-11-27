@@ -1,4 +1,4 @@
-/* RibOS 1.0 - core kernel definitions shared by every architecture. */
+/* RibOS - core kernel definitions shared by every architecture. */
 #pragma once
 
 #include <stdint.h>
@@ -8,7 +8,7 @@
 #include "arch.h"      /* arch/<arch>/include/arch.h */
 
 #define RIBOS_NAME    "RibOS"
-#define RIBOS_VERSION "1.0"
+#define RIBOS_VERSION "3.1"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))

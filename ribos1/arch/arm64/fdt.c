@@ -1,4 +1,4 @@
-/* RibOS 1.0 - a small flattened device tree (DTB) reader.
+/* RibOS - a small flattened device tree (DTB) reader.
  * It walks the tree once and records the few devices RibOS uses. */
 #include "arm64.h"
 

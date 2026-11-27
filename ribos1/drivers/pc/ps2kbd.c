@@ -1,4 +1,4 @@
-/* RibOS 1.0 - PS/2 keyboard (scan code set 1, IRQ 1). */
+/* RibOS - PS/2 keyboard (scan code set 1, IRQ 1). */
 #include "pc.h"
 
 static bool extended;

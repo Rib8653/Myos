@@ -1,4 +1,4 @@
-/* RibOS 1.0 - arm64 entry points.
+/* RibOS - arm64 entry points.
  *
  * The image starts with the standard arm64 Linux "Image" header, so any
  * loader that can start a Linux kernel (QEMU -kernel, U-Boot booti) can start

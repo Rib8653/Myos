@@ -1,4 +1,4 @@
-/* RibOS 1.0 - the ARM generic timer.
+/* RibOS - the ARM generic timer.
  * Time is read straight from the virtual counter; the timer interrupt only
  * exists to wake the CPU from WFI so the desktop stays responsive. */
 #include "arm64.h"

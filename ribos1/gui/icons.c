@@ -1,4 +1,4 @@
-/* RibOS 1.0 - program icons, drawn with simple shapes (32x32). */
+/* RibOS - program icons, drawn with simple shapes (32x32). */
 #include "gui.h"
 
 static void page(int x, int y, uint32_t fill)
@@ -14,10 +14,100 @@ static void page(int x, int y, uint32_t fill)
     gfx_line(x + 20, y + 2, x + 26, y + 8, COL_BLACK);
 }
 
+static void mini_window(int x, int y, int w, int h, uint32_t title)
+{
+    gfx_fill(x, y, w, h, COL_WHITE);
+    gfx_rect(x, y, w, h, COL_BLACK);
+    gfx_fill(x + 1, y + 1, w - 2, 4, title);
+    gfx_hline(x, y + 5, w, COL_BLACK);
+}
+
 void icon_draw(int id, int x, int y)
 {
     switch (id) {
+    case ICON_PROGMAN:              /* a window holding program icons */
+        mini_window(x + 1, y + 3, 30, 26, COL_NAVY);
+        gfx_fill(x + 5, y + 12, 6, 6, COL_RED);
+        gfx_fill(x + 13, y + 12, 6, 6, COL_GREEN);
+        gfx_fill(x + 21, y + 12, 6, 6, COL_BLUE);
+        gfx_fill(x + 5, y + 21, 6, 5, COL_YELLOW);
+        gfx_fill(x + 13, y + 21, 6, 5, COL_TEAL);
+        break;
+    case ICON_GROUP:                /* a small window with four icons */
+        mini_window(x + 3, y + 5, 26, 22, COL_SILVER);
+        for (int i = 0; i < 4; i++)
+            gfx_fill(x + 7 + (i % 2) * 10, y + 13 + (i / 2) * 7, 6, 5, i == 0 ? COL_BLUE : i == 1 ? COL_RED : i == 2 ? COL_GREEN : COL_OLIVE);
+        break;
+    case ICON_CONTROL:              /* a panel of sliders */
+        gfx_fill(x + 2, y + 4, 28, 24, COL_SILVER);
+        gfx_rect(x + 2, y + 4, 28, 24, COL_BLACK);
+        for (int i = 0; i < 3; i++) {
+            gfx_vline(x + 9 + i * 7, y + 8, 16, COL_BLACK);
+            gfx_fill(x + 6 + i * 7, y + 10 + i * 5, 7, 4, i == 0 ? COL_RED : i == 1 ? COL_GREEN : COL_BLUE);
+            gfx_rect(x + 6 + i * 7, y + 10 + i * 5, 7, 4, COL_BLACK);
+        }
+        break;
+    case ICON_MINES:                /* a sea mine on a square */
+        gfx_fill(x + 2, y + 2, 28, 28, COL_SILVER);
+        gfx_rect(x + 2, y + 2, 28, 28, COL_GRAY);
+        gfx_line(x + 6, y + 16, x + 26, y + 16, COL_BLACK);
+        gfx_line(x + 16, y + 6, x + 16, y + 26, COL_BLACK);
+        gfx_line(x + 9, y + 9, x + 23, y + 23, COL_BLACK);
+        gfx_line(x + 23, y + 9, x + 9, y + 23, COL_BLACK);
+        gfx_fill_circle(x + 16, y + 16, 7, COL_BLACK);
+        gfx_fill(x + 13, y + 13, 3, 3, COL_WHITE);
+        break;
+    case ICON_PATIENCE:             /* two cards, fanned */
+        gfx_fill(x + 3, y + 3, 17, 24, COL_WHITE);
+        gfx_rect(x + 3, y + 3, 17, 24, COL_BLACK);
+        gfx_fill(x + 5, y + 5, 13, 20, COL_NAVY);
+        gfx_fill(x + 12, y + 6, 17, 24, COL_WHITE);
+        gfx_rect(x + 12, y + 6, 17, 24, COL_BLACK);
+        gfx_text(x + 14, y + 6, "A", COL_RED, COL_NONE);
+        gfx_fill_circle(x + 22, y + 20, 3, COL_RED);
+        gfx_fill_circle(x + 18, y + 20, 3, COL_RED);
+        for (int i = 0; i < 4; i++)
+            gfx_hline(x + 16 + i, y + 22 + i, 8 - 2 * i, COL_RED);
+        break;
+    case ICON_COLOR:                /* swatches of colour */
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                gfx_fill(x + 2 + i * 7, y + 2 + j * 7, 7, 7, ega_palette[(i + j * 4) & 15]);
+                gfx_rect(x + 2 + i * 7, y + 2 + j * 7, 7, 7, COL_BLACK);
+            }
+        break;
+    case ICON_DESKTOP:              /* a screen showing a pattern */
+        gfx_fill(x + 2, y + 3, 28, 21, COL_BLACK);
+        gfx_dither(x + 4, y + 5, 24, 17, COL_TEAL, COL_LIGHTCYAN);
+        gfx_fill(x + 12, y + 24, 8, 3, COL_GRAY);
+        gfx_fill(x + 7, y + 27, 18, 3, COL_GRAY);
+        break;
+    case ICON_MOUSE:
+        gfx_fill_circle(x + 16, y + 18, 10, COL_SILVER);
+        gfx_circle(x + 16, y + 18, 10, COL_BLACK);
+        gfx_line(x + 6, y + 15, x + 26, y + 15, COL_BLACK);
+        gfx_vline(x + 16, y + 8, 7, COL_BLACK);
+        gfx_line(x + 16, y + 8, x + 18, y + 2, COL_BLACK);
+        gfx_line(x + 18, y + 2, x + 24, y + 1, COL_BLACK);
+        break;
+    case ICON_DATETIME:             /* a calendar page and a clock */
+        gfx_fill(x + 2, y + 4, 20, 22, COL_WHITE);
+        gfx_rect(x + 2, y + 4, 20, 22, COL_BLACK);
+        gfx_fill(x + 3, y + 5, 18, 5, COL_RED);
+        gfx_text(x + 5, y + 9, "31", COL_BLACK, COL_NONE);
+        gfx_fill_circle(x + 23, y + 22, 8, COL_WHITE);
+        gfx_circle(x + 23, y + 22, 8, COL_BLACK);
+        gfx_line(x + 23, y + 22, x + 23, y + 16, COL_BLACK);
+        gfx_line(x + 23, y + 22, x + 27, y + 24, COL_BLACK);
+        break;
+    case ICON_README:               /* a page with an "i" */
+        page(x, y, COL_WHITE);
+        gfx_fill_circle(x + 16, y + 19, 6, COL_BLUE);
+        gfx_fill(x + 15, y + 17, 2, 6, COL_WHITE);
+        gfx_fill(x + 15, y + 14, 2, 2, COL_WHITE);
+        break;
     case ICON_EXECUTIVE:            /* a filing drawer with a folder */
+    case ICON_FILEMAN:
         gfx_fill(x + 2, y + 8, 28, 22, COL_YELLOW);
         gfx_rect(x + 2, y + 8, 28, 22, COL_BLACK);
         gfx_fill(x + 2, y + 4, 12, 5, COL_YELLOW);

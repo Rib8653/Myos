@@ -1,4 +1,4 @@
-/* RibOS 1.0 - PC platform drivers (x86). */
+/* RibOS - PC platform drivers (x86). */
 #pragma once
 #include "x86.h"
 #include "drivers.h"

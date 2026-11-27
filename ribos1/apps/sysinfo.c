@@ -1,4 +1,4 @@
-/* RibOS 1.0 - System: what RibOS knows about this computer. */
+/* RibOS - System: what RibOS knows about this computer. */
 #include "apps.h"
 #include "fs.h"
 #include "net.h"
@@ -112,5 +112,6 @@ window_t *sysinfo_launch(const char *arg)
     w->on_key = key;
     w->on_tick = tick;
     w->on_destroy = destroy;
+    wm_set_client_size(w, 540, 420);
     return w;
 }

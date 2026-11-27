@@ -1,4 +1,4 @@
-/* RibOS 1.0 - keyboard translation (US layout) and the input event queues. */
+/* RibOS - keyboard translation (US layout) and the input event queues. */
 #include "drivers.h"
 
 #define KQUEUE 64

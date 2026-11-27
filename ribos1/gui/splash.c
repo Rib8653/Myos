@@ -1,4 +1,4 @@
-/* RibOS 1.0 - boot splash screen with a live driver log. */
+/* RibOS - boot splash screen with a live driver log. */
 #include "gui.h"
 
 extern const uint8_t font8x16[256][16];

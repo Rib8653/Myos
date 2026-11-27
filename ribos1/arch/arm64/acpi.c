@@ -1,4 +1,4 @@
-/* RibOS 1.0 - just enough ACPI to find our way around when UEFI gives us
+/* RibOS - just enough ACPI to find our way around when UEFI gives us
  * ACPI tables instead of a device tree: PCI Express (MCFG), the interrupt
  * controller (MADT), how to call PSCI (FADT) and the serial port (SPCR). */
 #include "arm64.h"

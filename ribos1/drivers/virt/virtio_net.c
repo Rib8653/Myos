@@ -1,4 +1,4 @@
-/* RibOS 1.0 - virtio network card. */
+/* RibOS - virtio network card. */
 #include "virt.h"
 #include "net.h"
 

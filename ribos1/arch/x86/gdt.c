@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Global Descriptor Table: a flat 4 GiB memory model. */
+/* RibOS - Global Descriptor Table: a flat 4 GiB memory model. */
 #include "x86.h"
 
 struct gdt_entry {

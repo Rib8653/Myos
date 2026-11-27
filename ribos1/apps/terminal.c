@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Terminal: a command prompt. */
+/* RibOS - Terminal: a command prompt. */
 #include "apps.h"
 #include "fs.h"
 #include "net.h"
@@ -383,18 +383,18 @@ static void execute(window_t *w, char *cmdline)
     } else if (!strcasecmp(c, "del") || !strcasecmp(c, "rm") || !strcasecmp(c, "erase")) {
         if (argc < 2) print(t, "Usage: DEL file");
         else if (!fs_delete(a1)) print(t, "File not found: %s", a1);
-        executive_refresh();
+        files_changed();
     } else if (!strcasecmp(c, "ren") || !strcasecmp(c, "rename") || !strcasecmp(c, "mv")) {
         if (argc < 3) print(t, "Usage: REN old new");
         else if (!fs_rename(a1, argv[2])) print(t, "Cannot rename %s to %s", a1, argv[2]);
-        executive_refresh();
+        files_changed();
     } else if (!strcasecmp(c, "copy") || !strcasecmp(c, "cp")) {
         file_t *f = argc >= 3 ? fs_find(a1) : NULL;
         if (argc < 3) print(t, "Usage: COPY from to");
         else if (!f) print(t, "File not found: %s", a1);
         else if (!fs_write(argv[2], f->data, f->size)) print(t, "Cannot write %s", argv[2]);
         else print(t, "        1 file(s) copied.");
-        executive_refresh();
+        files_changed();
     } else if (!strcasecmp(c, "echo")) {
         const char *text = echo_text ? echo_text : "";
         if (redirect && *redirect) {
@@ -408,7 +408,7 @@ static void execute(window_t *w, char *cmdline)
             if (!fs_write(redirect, buf, old + n + 1))
                 print(t, "Cannot write %s", redirect);
             kfree(buf);
-            executive_refresh();
+            files_changed();
         } else {
             print(t, "%s", text);
         }
@@ -569,6 +569,7 @@ window_t *terminal_launch(const char *arg)
     w->on_key = key;
     w->on_tick = tick;
     w->on_destroy = destroy;
+    wm_set_client_size(w, 80 * FONT_W + 8, 24 * FONT_H + 8);
     print(t, "RibOS Terminal, version " RIBOS_VERSION);
     print(t, "Type HELP for a list of commands.");
     print(t, "");

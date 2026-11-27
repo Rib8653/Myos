@@ -1,4 +1,4 @@
-; RibOS 1.0 - Multiboot entry point.
+; RibOS - Multiboot entry point.
 ; GRUB (or QEMU -kernel) loads us at 1 MiB in 32-bit protected mode with
 ; EAX = Multiboot magic and EBX = pointer to the Multiboot information block.
 

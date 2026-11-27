@@ -1,4 +1,4 @@
-/* RibOS 1.0 - the PC platform: glue between the shared kernel and the
+/* RibOS - the PC platform: glue between the shared kernel and the
  * x86 drivers (PCI, VGA/VBE, PS/2, IDE, Intel and Realtek network cards). */
 #include "pc.h"
 #include "net.h"

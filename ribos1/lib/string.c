@@ -1,4 +1,4 @@
-/* RibOS 1.0 - freestanding string and memory routines. */
+/* RibOS - freestanding string and memory routines. */
 #include "kernel.h"
 
 #if defined(ARCH_X86)

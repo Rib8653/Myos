@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Paint: draw pictures with the 16 EGA colours. */
+/* RibOS - Paint: draw pictures with the 16 EGA colours. */
 #include "apps.h"
 #include "fs.h"
 
@@ -316,7 +316,7 @@ static bool save(window_t *w, const char *name)
     strlcpy(p->filename, norm, sizeof p->filename);
     p->modified = false;
     update_title(w);
-    executive_refresh();
+    files_changed();
     return true;
 }
 
@@ -461,6 +461,8 @@ window_t *paint_launch(const char *arg)
     w->on_command = command;
     w->on_close = on_close;
     w->on_destroy = destroy;
+    wm_set_client_size(w, CANVAS_X + PIC_W + 8, CANVAS_Y + PIC_H + 8 + PALETTE_H);
+    wm_move(w, 20, 10);
     if (arg && arg[0])
         load(w, arg);
     update_title(w);

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - arm64 exception handling. */
+/* RibOS - arm64 exception handling. */
 #include "arm64.h"
 
 static const char *const types[16] = {

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - ATA/IDE disk driver (28-bit LBA, PIO). */
+/* RibOS - ATA/IDE disk driver (28-bit LBA, PIO). */
 #include "pc.h"
 
 typedef struct ata_drive {

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - reboot and power off. */
+/* RibOS - reboot and power off. */
 #include "pc.h"
 
 void power_reboot(void)

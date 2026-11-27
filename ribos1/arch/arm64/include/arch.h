@@ -1,4 +1,4 @@
-/* RibOS 1.0 - AArch64 (arm64) specifics. */
+/* RibOS - AArch64 (arm64) specifics. */
 #pragma once
 #include <stdint.h>
 

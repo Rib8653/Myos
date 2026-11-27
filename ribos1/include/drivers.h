@@ -1,4 +1,4 @@
-/* RibOS 1.0 - the driver interface every platform implements.
+/* RibOS - the driver interface every platform implements.
  *
  * Platform code lives in drivers/pc (x86 PCs: PS/2, PCI, IDE, ...) and
  * drivers/virt (arm64 "virt" machines: virtio, PL011, PL031, ramfb, ...).

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - formatted output (a small printf). */
+/* RibOS - formatted output (a small printf). */
 #include "kernel.h"
 #include "drivers.h"
 

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - ARM PL011 UART, used as the kernel log. */
+/* RibOS - ARM PL011 UART, used as the kernel log. */
 #include "virt.h"
 
 static uintptr_t uart = 0x09000000;

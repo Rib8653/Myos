@@ -1,4 +1,4 @@
-/* RibOS 1.0 - the arm64 "virt" platform: glue between the shared kernel and
+/* RibOS - the arm64 "virt" platform: glue between the shared kernel and
  * the drivers for QEMU/UTM virtual machines. */
 #include "virt.h"
 #include "net.h"

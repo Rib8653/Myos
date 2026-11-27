@@ -1,4 +1,4 @@
-; RibOS 1.0 - low level CPU helpers: GDT/IDT loading and interrupt stubs.
+; RibOS - low level CPU helpers: GDT/IDT loading and interrupt stubs.
 
 section .text
 

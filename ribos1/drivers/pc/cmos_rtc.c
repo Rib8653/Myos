@@ -1,4 +1,4 @@
-/* RibOS 1.0 - CMOS real-time clock. */
+/* RibOS - CMOS real-time clock. */
 #include "pc.h"
 
 static uint8_t cmos(uint8_t reg)

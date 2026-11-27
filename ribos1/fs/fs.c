@@ -1,4 +1,4 @@
-/* RibOS 1.0 - file system.
+/* RibOS - file system.
  *
  * On-disk format ("RibFS 1") on the first disk:
  *   sector 0:  "RIBFS1\0\0", u32 version, u32 file count, u32 data bytes, u32 checksum
@@ -24,42 +24,48 @@ typedef struct {
 } __attribute__((packed)) super_t;
 
 static const char readme[] =
-    "Welcome to RibOS 1.0!\n"
+    "Welcome to RibOS 3.1!\n"
     "\n"
     "RibOS is a small operating system written from scratch: its own\n"
     "kernel, memory manager, drivers, network stack and windowing system.\n"
     "\n"
     "Getting around\n"
     "--------------\n"
-    "* The Executive window lists programs and files. Double-click one\n"
-    "  (or select it and press Enter) to start it.\n"
-    "* Windows are tiled: they share the screen side by side.\n"
-    "* The buttons on the right of a title bar minimize a window to the\n"
-    "  icon area, zoom it to the full screen, or close it.\n"
-    "* Double-click an icon at the bottom of the screen to restore it.\n"
-    "* Keyboard: Alt+Tab switches windows, Alt+F4 closes one,\n"
-    "  F10 opens the menu bar, Ctrl+Esc brings back the Executive.\n"
+    "* Program Manager keeps your programs in groups. Double-click an\n"
+    "  icon to start a program, or a group icon to open the group.\n"
+    "* Drag a window by its title bar, or drag its border to resize it.\n"
+    "* The arrows on the right of a title bar shrink a window to an icon\n"
+    "  on the desktop or enlarge it to fill the screen. Double-click an\n"
+    "  icon to bring the window back.\n"
+    "* The box on the left of a title bar opens the control menu;\n"
+    "  double-click it to close the window.\n"
+    "* Ctrl+Esc, or a double-click on the desktop, shows the Task List:\n"
+    "  switch programs, or cascade and tile the windows.\n"
+    "* Alt+Tab switches windows, Alt+F4 closes one, F10 opens the menus.\n"
+    "* Control Panel changes the colours, the desktop pattern and how the\n"
+    "  mouse behaves.\n"
     "\n"
-    "Try the Terminal: type HELP, then PING 10.0.2.2 or IPCONFIG.\n"
+    "Try the Terminal (in Main): type HELP, PING 10.0.2.2 or IPCONFIG.\n"
     "\n"
-    "Files are kept in memory. When RibOS runs with a RibFS disk\n"
-    "attached (make run does this), they are saved to it as well.\n";
+    "Files are kept in memory. If your computer has a RibFS disk they\n"
+    "are saved on it too: use Disk > Format Disk in File Manager once.\n";
 
 static const char roadmap[] =
     "RibOS roadmap\n"
     "=============\n"
     "\n"
     "1.0  Kernel for arm64 and x86, drivers, networking (DHCP, DNS,\n"
-    "     ping), tiled windows, Executive, Notepad, Paint, Calculator,\n"
-    "     Clock, Terminal, Reversi, Network and System programs.\n"
+    "     ping), tiled windows and the first programs.\n"
+    "3.1  Overlapping windows, Program Manager, File Manager, Control\n"
+    "     Panel, colour schemes, Patience and Mines; a UEFI ISO for\n"
+    "     arm64 machines and UTM on the Mac.\n"
     "\n"
     "Next ideas:\n"
-    "- overlapping windows (the 2.0 look)\n"
-    "- PCI on arm64 (virtio-pci, more UTM set-ups)\n"
     "- TCP and a tiny web browser\n"
     "- user-mode programs loaded from disk, with system calls\n"
     "- a FAT file system to share files with other computers\n"
-    "- sound, USB keyboard and mouse, more CPU cores\n";
+    "- sound, more CPU cores\n"
+    "- running directly on Apple silicon Macs\n";
 
 bool fs_valid_name(const char *name)
 {

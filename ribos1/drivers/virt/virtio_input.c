@@ -1,4 +1,4 @@
-/* RibOS 1.0 - virtio keyboards, mice and tablets. They report Linux input
+/* RibOS - virtio keyboards, mice and tablets. They report Linux input
  * events; key codes 1-88 match PC scan codes, so the PC keymap is reused. */
 #include "virt.h"
 
@@ -81,7 +81,7 @@ static void handle(vinput_t *in, vin_event_t *e)
         if (e->code <= 1) {
             int range = in->abs_max[e->code] - in->abs_min[e->code];
             int v = ((int32_t)e->value - in->abs_min[e->code]);
-            v = range > 0 ? (int)((int64_t)v * 65535 / range) : 0;
+            v = range > 0 ? (int)(((int64_t)v * 65535 + range / 2) / range) : 0;
             if (e->code == 0) in->x = CLAMP(v, 0, 65535);
             else in->y = CLAMP(v, 0, 65535);
             in->has_abs = true;

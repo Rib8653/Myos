@@ -1,4 +1,4 @@
-/* RibOS 1.0 - virtio, over memory-mapped I/O (legacy v1 and virtio 1.0 v2,
+/* RibOS - virtio, over memory-mapped I/O (legacy v1 and virtio 1.0 v2,
  * as on QEMU's virt machine) or over PCI (virtio 1.0, as in UTM). The device
  * drivers (input, net, blk, gpu) don't care which. Rings are polled; no
  * interrupts are used. */

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Intel PRO/1000 (8254x "e1000") network driver.
+/* RibOS - Intel PRO/1000 (8254x "e1000") network driver.
  * This is QEMU's default network card and also what VirtualBox and VMware
  * emulate. We use legacy descriptors and poll the rings from the main loop. */
 #include "pc.h"

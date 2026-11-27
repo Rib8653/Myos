@@ -1,4 +1,4 @@
-/* RibOS 1.0 - arm64 exception vectors.
+/* RibOS - arm64 exception vectors.
  * Every exception saves the complete register state, including the FP/SIMD
  * registers (the compiler may use them anywhere), into a frame on the stack
  * and calls exception_handler(frame) in exceptions.c. */

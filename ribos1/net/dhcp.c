@@ -1,4 +1,4 @@
-/* RibOS 1.0 - DHCP client (RFC 2131). */
+/* RibOS - DHCP client (RFC 2131). */
 #include "net.h"
 
 typedef struct {

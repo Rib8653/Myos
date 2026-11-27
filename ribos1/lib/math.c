@@ -1,4 +1,4 @@
-/* RibOS 1.0 - the little bit of floating point maths the apps need. */
+/* RibOS - the little bit of floating point maths the apps need. */
 #include "kernel.h"
 
 double k_fabs(double x) { return x < 0 ? -x : x; }

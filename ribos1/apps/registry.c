@@ -1,17 +1,21 @@
-/* RibOS 1.0 - the table of built-in programs. */
+/* RibOS - the table of built-in programs. */
 #include "apps.h"
 #include "fs.h"
 
 const app_t app_table[] = {
-    { "Executive", "EXECUTIVE.EXE", ICON_EXECUTIVE, "Start programs and manage files", executive_launch, true },
-    { "Notepad",   "NOTEPAD.EXE",   ICON_NOTEPAD,   "Write and edit text files",       notepad_launch,   false },
-    { "Paint",     "PAINT.EXE",     ICON_PAINT,     "Draw pictures in 16 colours",     paint_launch,     false },
-    { "Calculator","CALC.EXE",      ICON_CALC,      "A pocket calculator",              calc_launch,      true },
-    { "Clock",     "CLOCK.EXE",     ICON_CLOCK,     "Shows the time",                   clock_launch,     true },
-    { "Terminal",  "TERMINAL.EXE",  ICON_TERMINAL,  "Command prompt",                   terminal_launch,  false },
-    { "Reversi",   "REVERSI.EXE",   ICON_REVERSI,   "Play the classic disc game",       reversi_launch,   true },
-    { "Network",   "NETWORK.EXE",   ICON_NETWORK,   "Network status and tools",         netapp_launch,    true },
-    { "System",    "SYSTEM.EXE",    ICON_SYSTEM,    "About this computer",              sysinfo_launch,   true },
+    { "Program Manager", "PROGMAN.EXE", ICON_PROGMAN, "Start programs from program groups", progman_launch, true },
+    { "File Manager", "FILEMAN.EXE", ICON_FILEMAN, "Organise your files", filemgr_launch, true },
+    { "Control Panel", "CONTROL.EXE", ICON_CONTROL, "Colours, desktop, mouse and clock", control_launch, true },
+    { "Notepad",      "NOTEPAD.EXE",  ICON_NOTEPAD,  "Write and edit text files",       notepad_launch,  false },
+    { "Paint",        "PAINT.EXE",    ICON_PAINT,    "Draw pictures in 16 colours",     paint_launch,    false },
+    { "Calculator",   "CALC.EXE",     ICON_CALC,     "A pocket calculator",             calc_launch,     true },
+    { "Clock",        "CLOCK.EXE",    ICON_CLOCK,    "Shows the time",                  clock_launch,    true },
+    { "Terminal",     "TERMINAL.EXE", ICON_TERMINAL, "Command prompt",                  terminal_launch, false },
+    { "Patience",     "PATIENCE.EXE", ICON_PATIENCE, "The classic solo card game",      patience_launch, true },
+    { "Mines",        "MINES.EXE",    ICON_MINES,    "Find the mines without stepping on one", mines_launch, true },
+    { "Reversi",      "REVERSI.EXE",  ICON_REVERSI,  "Play the classic disc game",      reversi_launch,  true },
+    { "Network",      "NETWORK.EXE",  ICON_NETWORK,  "Network status and tools",        netapp_launch,   true },
+    { "System",       "SYSTEM.EXE",   ICON_SYSTEM,   "About this computer",             sysinfo_launch,  true },
 };
 const int app_count = ARRAY_SIZE(app_table);
 

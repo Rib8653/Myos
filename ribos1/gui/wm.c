@@ -1,38 +1,58 @@
-/* RibOS 1.0 - the window manager.
+/* RibOS - the window manager.
  *
- * Like the very first graphical DOS shells, windows are *tiled*: they never
- * overlap but share the screen in columns. Minimized windows become icons in
- * the icon area along the bottom edge. Only menus and dialog boxes are drawn
- * on top of other windows. */
+ * Overlapping windows in the style of the early 1990s: a thick sizing
+ * border, a control-menu box on the left of the title bar, minimize and
+ * maximize buttons on the right, windows dragged and sized as an outline,
+ * minimized programs as icons on the desktop, and a Task List.
+ *
+ * wins[] holds the windows from the bottom of the pile to the top. */
 #include "gui.h"
 #include "apps.h"
 #include "net.h"
 #include "fs.h"
 
-#define MAX_WINDOWS 16
-#define BTN_W 18
-#define BTN_H 16
+#define MAX_WINDOWS 24
 #define ITEM_H 18
-#define SEP_H 7
-#define ICON_SLOT 84
+#define SEP_H  7
 
 static window_t *wins[MAX_WINDOWS];
 static int nwins;
 static window_t *graveyard[MAX_WINDOWS * 2];
 static int ndead;
-static window_t *focus, *zoomed, *capture;
-static window_t *shown[MAX_WINDOWS];
-static int nshown;
+static window_t *focus, *capture;
 static bool dirty = true;
+static int cascade_next;
 
 static int mx, my, mbuttons;
 static uint32_t last_click_time;
 static int last_click_x, last_click_y;
 
+/* the open menu: one of a window's menus, or its control menu */
 static window_t *menu_win;
-static int menu_idx = -1, menu_hover = -1;
+static const menu_t *menu_open;
+static int menu_idx = -1, menu_hover = -1, menu_x, menu_y;
+static bool menu_above;             /* pops up above (menu_x, menu_y): desktop icons */
 
-enum { DLG_MESSAGE, DLG_CONFIRM, DLG_PROMPT };
+enum { SC_RESTORE = 0x7F01, SC_MINIMIZE, SC_MAXIMIZE, SC_CLOSE, SC_TASKS };
+static const menu_item_t sys_items[] = {
+    { "Restore", SC_RESTORE }, { "Minimize", SC_MINIMIZE }, { "Maximize", SC_MAXIMIZE }, { "-", 0 },
+    { "Close        Alt+F4", SC_CLOSE }, { "-", 0 }, { "Switch To... Ctrl+Esc", SC_TASKS },
+};
+static const menu_t sys_menu = MENU("", sys_items);
+
+/* dragging a window or one of its edges */
+enum { DRAG_NONE, DRAG_PENDING, DRAG_ACTIVE };
+#define EDGE_L 1
+#define EDGE_R 2
+#define EDGE_T 4
+#define EDGE_B 8
+static struct {
+    int mode, edges;            /* edges == 0: moving */
+    window_t *w;
+    int sx, sy, ox, oy, ow, oh, nx, ny, nw, nh;
+} drag;
+
+enum { DLG_MESSAGE, DLG_CONFIRM, DLG_PROMPT, DLG_TASKS };
 static struct {
     bool open;
     int kind;
@@ -46,7 +66,10 @@ static struct {
     int x, y, w, h;
     int nlines;
     int line_start[24], line_len[24];
-    bool pressed_ok, pressed_cancel;
+    int pressed;                /* button index held down, -1 none */
+    int sel;                    /* task list selection */
+    window_t *tasks[MAX_WINDOWS];
+    int ntasks;
 } dlg;
 
 void wm_invalidate(void) { dirty = true; }
@@ -63,47 +86,141 @@ static bool alive(window_t *w)
     return false;
 }
 
-/* ---- layout ------------------------------------------------------------------ */
+/* ---- geometry --------------------------------------------------------------- */
 
-static void set_rect(window_t *w, int x, int y, int ww, int hh)
+static int frame_of(window_t *w) { return w->resizable ? FRAME : THIN_FRAME; }
+static int deco_h(window_t *w) { return 2 * frame_of(w) + TITLE_H + 1 + (w->nmenus ? MENU_H + 1 : 0); }
+
+static void update_client(window_t *w)
 {
-    w->x = x;
-    w->y = y;
-    w->w = ww;
-    w->h = hh;
-    w->cx = x + 1;
-    w->cy = y + 1 + TITLE_H + 1 + (w->nmenus ? MENU_H + 1 : 0);
-    w->cw = ww - 2;
-    w->ch = y + hh - 1 - w->cy;
+    int f = frame_of(w);
+    if (w->maximized) {
+        w->x = -f;
+        w->y = -f;
+        w->w = scr_w + 2 * f;
+        w->h = scr_h + 2 * f;
+    }
+    w->cx = w->x + f;
+    w->cy = w->y + f + TITLE_H + 1 + (w->nmenus ? MENU_H + 1 : 0);
+    w->cw = w->w - 2 * f;
+    w->ch = w->y + w->h - f - w->cy;
 }
 
-static void layout(void)
+static void icon_xy(window_t *w, int *x, int *y)
 {
-    int area_h = scr_h - ICON_AREA_H;
-    nshown = 0;
-    if (zoomed && (!alive(zoomed) || zoomed->minimized))
-        zoomed = NULL;
-    if (zoomed)
-        shown[nshown++] = zoomed;
-    else
-        for (int i = 0; i < nwins; i++)
-            if (!wins[i]->minimized)
-                shown[nshown++] = wins[i];
-    if (!nshown)
-        return;
-    int cols = nshown == 1 ? 1 : 2, idx = 0;
-    for (int col = 0; col < cols; col++) {
-        int count = cols == 1 ? 1 : (col == 0 ? nshown / 2 : nshown - nshown / 2);
-        int x = col == 0 ? 0 : scr_w / 2;
-        int w = cols == 1 ? scr_w : (col == 0 ? scr_w / 2 : scr_w - scr_w / 2);
-        for (int k = 0; k < count; k++) {
-            int y = area_h * k / count, y2 = area_h * (k + 1) / count;
-            set_rect(shown[idx++], x, y, w, y2 - y);
-        }
+    int cols = MAX(scr_w / ICON_CELL_W, 1);
+    *x = (w->icon_slot % cols) * ICON_CELL_W;
+    *y = scr_h - ICON_CELL_H * (1 + w->icon_slot / cols);
+}
+
+static int free_icon_slot(void)
+{
+    for (int slot = 0;; slot++) {
+        bool used = false;
+        for (int i = 0; i < nwins && !used; i++)
+            used = wins[i]->minimized && wins[i]->icon_slot == slot;
+        if (!used)
+            return slot;
     }
 }
 
-/* ---- window list management ------------------------------------------------------ */
+static void title_buttons(window_t *w, int *min_x, int *max_x)
+{
+    int f = frame_of(w), right = w->x + w->w - f;
+    *max_x = w->no_maximize ? -1000 : right - TITLE_H;
+    *min_x = w->no_maximize ? right - TITLE_H : right - 2 * TITLE_H;
+}
+
+enum { HT_NONE, HT_CLIENT, HT_TITLE, HT_MENU, HT_SYSBOX, HT_MIN, HT_MAX, HT_BORDER };
+
+static int hit_test(window_t *w, int x, int y, int *edges)
+{
+    if (w->minimized || x < w->x || y < w->y || x >= w->x + w->w || y >= w->y + w->h)
+        return HT_NONE;
+    int f = frame_of(w);
+    *edges = 0;
+    if (x < w->x + f || x >= w->x + w->w - f || y < w->y + f || y >= w->y + w->h - f) {
+        if (!w->resizable || w->maximized)
+            return HT_TITLE;            /* thin frames just let you grab the window */
+        int e = 0;
+        if (x < w->x + f) e |= EDGE_L;
+        if (x >= w->x + w->w - f) e |= EDGE_R;
+        if (y < w->y + f) e |= EDGE_T;
+        if (y >= w->y + w->h - f) e |= EDGE_B;
+        if (e & (EDGE_T | EDGE_B)) {
+            if (x < w->x + TITLE_H) e |= EDGE_L;
+            if (x >= w->x + w->w - TITLE_H) e |= EDGE_R;
+        }
+        if (e & (EDGE_L | EDGE_R)) {
+            if (y < w->y + TITLE_H) e |= EDGE_T;
+            if (y >= w->y + w->h - TITLE_H) e |= EDGE_B;
+        }
+        *edges = e;
+        return HT_BORDER;
+    }
+    int ty = w->y + f;
+    if (y < ty + TITLE_H) {
+        int min_x, max_x;
+        title_buttons(w, &min_x, &max_x);
+        if (x < w->x + f + TITLE_H) return HT_SYSBOX;
+        if (x >= max_x && x < max_x + TITLE_H) return HT_MAX;
+        if (x >= min_x && x < min_x + TITLE_H) return HT_MIN;
+        return HT_TITLE;
+    }
+    if (w->nmenus && y < ty + TITLE_H + 1 + MENU_H)
+        return HT_MENU;
+    if (y >= w->cy)
+        return HT_CLIENT;
+    return HT_TITLE;
+}
+
+static window_t *window_at(int x, int y, int *ht, int *edges)
+{
+    for (int i = nwins - 1; i >= 0; i--) {
+        int e = 0, h = hit_test(wins[i], x, y, &e);
+        if (h != HT_NONE) {
+            if (ht) *ht = h;
+            if (edges) *edges = e;
+            return wins[i];
+        }
+    }
+    return NULL;
+}
+
+static window_t *icon_at(int x, int y)
+{
+    for (int i = nwins - 1; i >= 0; i--) {
+        window_t *w = wins[i];
+        if (!w->minimized)
+            continue;
+        int ix, iy;
+        icon_xy(w, &ix, &iy);
+        if (x >= ix && x < ix + ICON_CELL_W && y >= iy && y < iy + ICON_CELL_H)
+            return w;
+    }
+    return NULL;
+}
+
+/* ---- window list -------------------------------------------------------------- */
+
+static window_t *top_visible(window_t *except)
+{
+    for (int i = nwins - 1; i >= 0; i--)
+        if (wins[i] != except && !wins[i]->minimized)
+            return wins[i];
+    return NULL;
+}
+
+static void raise_window(window_t *w)
+{
+    int i = 0;
+    while (i < nwins && wins[i] != w)
+        i++;
+    if (i == nwins)
+        return;
+    memmove(&wins[i], &wins[i + 1], (nwins - i - 1) * sizeof(window_t *));
+    wins[nwins - 1] = w;
+}
 
 window_t *wm_create(const char *title, int icon)
 {
@@ -117,12 +234,39 @@ window_t *wm_create(const char *title, int icon)
     strlcpy(w->title, title, sizeof w->title);
     w->icon = icon;
     w->bg = COL_WHITE;
+    w->resizable = true;
+    w->min_w = 120;
+    w->min_h = 40;
+    int off = (cascade_next++ % 8) * (TITLE_H + 4);
+    w->x = 24 + off;
+    w->y = 16 + off;
+    w->w = MIN(520, scr_w - 48);
+    w->h = MIN(380, scr_h - 96);
     wins[nwins++] = w;
     focus = w;
-    zoomed = NULL;
     dirty = true;
-    layout();
+    update_client(w);
     return w;
+}
+
+void wm_move(window_t *w, int x, int y)
+{
+    w->x = CLAMP(x, -w->w + 64, scr_w - 64);
+    w->y = CLAMP(y, 0, scr_h - TITLE_H - 8);
+    update_client(w);
+    dirty = true;
+}
+
+void wm_set_client_size(window_t *w, int cw, int ch)
+{
+    w->w = MIN(cw + 2 * frame_of(w), scr_w);
+    w->h = MIN(ch + deco_h(w), scr_h);
+    if (w->x + w->w > scr_w)
+        w->x = MAX(scr_w - w->w, 0);
+    if (w->y + w->h > scr_h)
+        w->y = MAX(scr_h - w->h, 0);
+    update_client(w);
+    dirty = true;
 }
 
 void wm_destroy(window_t *w)
@@ -138,13 +282,10 @@ void wm_destroy(window_t *w)
     if (ndead < (int)ARRAY_SIZE(graveyard))
         graveyard[ndead++] = w;
     if (capture == w) capture = NULL;
-    if (zoomed == w) zoomed = NULL;
-    if (menu_win == w) menu_win = NULL, menu_idx = -1;
+    if (drag.w == w) drag.mode = DRAG_NONE, drag.w = NULL;
+    if (menu_win == w) menu_win = NULL, menu_open = NULL;
     if (focus == w) {
-        focus = NULL;
-        for (int j = nwins - 1; j >= 0 && !focus; j--)
-            if (!wins[j]->minimized)
-                focus = wins[j];
+        focus = top_visible(NULL);
         if (!focus && nwins)
             focus = wins[nwins - 1];
     }
@@ -173,41 +314,63 @@ void wm_close(window_t *w)
 
 void wm_focus(window_t *w)
 {
-    if (focus != w)
-        dirty = true;
+    if (!w)
+        return;
+    raise_window(w);
     focus = w;
+    dirty = true;
 }
 
 void wm_minimize(window_t *w)
 {
+    if (w->minimized)
+        return;
+    w->icon_slot = free_icon_slot();
     w->minimized = true;
-    if (zoomed == w)
-        zoomed = NULL;
     if (capture == w)
         capture = NULL;
-    for (int j = nwins - 1; j >= 0; j--)
-        if (!wins[j]->minimized) {
-            focus = wins[j];
-            break;
-        }
+    window_t *next = top_visible(w);
+    focus = next ? next : w;
     dirty = true;
 }
 
 void wm_restore(window_t *w)
 {
+    if (w->minimized) {
+        w->minimized = false;
+    } else if (w->maximized) {
+        w->maximized = false;
+        w->x = w->rx;
+        w->y = w->ry;
+        w->w = w->rw;
+        w->h = w->rh;
+    }
+    update_client(w);
+    wm_focus(w);
+}
+
+void wm_maximize(window_t *w)
+{
+    if (w->no_maximize)
+        return;
+    if (!w->maximized) {
+        w->rx = w->x;
+        w->ry = w->y;
+        w->rw = w->w;
+        w->rh = w->h;
+        w->maximized = true;
+    }
     w->minimized = false;
-    focus = w;
-    if (zoomed && zoomed != w)
-        zoomed = NULL;
-    dirty = true;
+    update_client(w);
+    wm_focus(w);
 }
 
 void wm_toggle_zoom(window_t *w)
 {
-    zoomed = (zoomed == w) ? NULL : w;
-    w->minimized = false;
-    focus = w;
-    dirty = true;
+    if (w->maximized)
+        wm_restore(w);
+    else
+        wm_maximize(w);
 }
 
 void wm_set_title(window_t *w, const char *title)
@@ -216,45 +379,132 @@ void wm_set_title(window_t *w, const char *title)
     dirty = true;
 }
 
-/* ---- geometry helpers ---------------------------------------------------------------- */
-
-static window_t *window_at(int x, int y)
+void wm_cascade(void)
 {
-    for (int i = 0; i < nshown; i++) {
-        window_t *w = shown[i];
-        if (x >= w->x && x < w->x + w->w && y >= w->y && y < w->y + w->h)
-            return w;
+    int k = 0;
+    for (int i = 0; i < nwins; i++) {
+        window_t *w = wins[i];
+        if (w->minimized)
+            continue;
+        if (w->maximized)
+            wm_restore(w);
+        int off = k++ * (TITLE_H + 4);
+        w->x = off % (scr_w / 3);
+        w->y = off % (scr_h / 3);
+        if (w->resizable) {
+            w->w = scr_w * 2 / 3;
+            w->h = scr_h * 2 / 3;
+        }
+        update_client(w);
     }
-    return NULL;
+    dirty = true;
 }
 
-static int title_button_x(window_t *w, int n)   /* 0 = minimize, 1 = zoom, 2 = close */
+void wm_tile(void)
 {
-    return w->x + w->w - 1 - 3 - (3 - n) * (BTN_W + 3) + 3;
+    window_t *list[MAX_WINDOWS];
+    int n = 0;
+    for (int i = 0; i < nwins; i++)
+        if (!wins[i]->minimized)
+            list[n++] = wins[i];
+    if (!n)
+        return;
+    bool icons = false;
+    for (int i = 0; i < nwins; i++)
+        icons |= wins[i]->minimized;
+    int area_h = scr_h - (icons ? ICON_CELL_H : 0);
+    int cols = n == 1 ? 1 : n <= 4 ? 2 : 3, idx = 0;
+    for (int col = 0; col < cols; col++) {
+        int count = n / cols + (col < n % cols ? 1 : 0);
+        int x = scr_w * col / cols, x2 = scr_w * (col + 1) / cols;
+        for (int k = 0; k < count; k++, idx++) {
+            window_t *w = list[idx];
+            w->maximized = false;
+            w->x = x;
+            w->y = area_h * k / count;
+            w->w = x2 - x;
+            w->h = area_h * (k + 1) / count - w->y;
+            update_client(w);
+        }
+    }
+    dirty = true;
 }
 
-static int title_button_at(window_t *w, int x, int y)
+void wm_arrange_icons(void)
 {
-    int by = w->y + 3;
-    if (y < by || y >= by + BTN_H)
-        return -1;
-    for (int n = 0; n < 3; n++) {
-        int bx = title_button_x(w, n);
-        if (x >= bx && x < bx + BTN_W)
-            return n;
+    int slot = 0;
+    for (int i = 0; i < nwins; i++)
+        if (wins[i]->minimized)
+            wins[i]->icon_slot = slot++;
+    dirty = true;
+}
+
+/* ---- drawing ---------------------------------------------------------------------- */
+
+static void tri(int cx, int cy, bool up)
+{
+    for (int i = 0; i < 4; i++)
+        gfx_hline(cx - i, up ? cy - 2 + i : cy + 1 - i, 2 * i + 1, COL_BLACK);
+}
+
+static void title_button(int x, int y, int kind)    /* 0 minimize, 1 maximize, 2 restore */
+{
+    gfx_vline(x, y, TITLE_H, COL_BLACK);
+    gfx_fill(x + 1, y, TITLE_H - 1, TITLE_H, theme.face);
+    ui_bevel(x + 1, y, TITLE_H - 1, TITLE_H, true);
+    int cx = x + TITLE_H / 2, cy = y + TITLE_H / 2;
+    if (kind == 0) {
+        tri(cx, cy + 1, false);
+    } else if (kind == 1) {
+        tri(cx, cy - 1, true);
+    } else {
+        tri(cx, cy - 4, true);
+        tri(cx, cy + 4, false);
     }
-    return -1;
+}
+
+static void sysbox(int x, int y, bool active)
+{
+    gfx_fill(x, y, TITLE_H, TITLE_H, theme.face);
+    gfx_fill(x + 4, y + 8, TITLE_H - 7, 4, theme.shadow);       /* shadow */
+    gfx_fill(x + 3, y + 7, TITLE_H - 7, 4, COL_WHITE);
+    gfx_rect(x + 3, y + 7, TITLE_H - 7, 4, COL_BLACK);
+    gfx_vline(x + TITLE_H, y, TITLE_H, COL_BLACK);
+}
+
+static void draw_frame(window_t *w, bool active)
+{
+    int f = frame_of(w);
+    uint32_t border = active ? theme.border_active : theme.border_inactive;
+    gfx_rect(w->x, w->y, w->w, w->h, COL_BLACK);
+    gfx_fill(w->x + 1, w->y + 1, w->w - 2, f - 1, border);
+    gfx_fill(w->x + 1, w->y + w->h - f, w->w - 2, f - 1, border);
+    gfx_fill(w->x + 1, w->y + 1, f - 1, w->h - 2, border);
+    gfx_fill(w->x + w->w - f, w->y + 1, f - 1, w->h - 2, border);
+    gfx_rect(w->x + f - 1, w->y + f - 1, w->w - 2 * f + 2, w->h - 2 * f + 2, COL_BLACK);
+    if (w->resizable && !w->maximized) {
+        /* notches marking the corners you can drag */
+        int c = TITLE_H + f;
+        gfx_vline(w->x + c, w->y, f, COL_BLACK);
+        gfx_vline(w->x + w->w - 1 - c, w->y, f, COL_BLACK);
+        gfx_vline(w->x + c, w->y + w->h - f, f, COL_BLACK);
+        gfx_vline(w->x + w->w - 1 - c, w->y + w->h - f, f, COL_BLACK);
+        gfx_hline(w->x, w->y + c, f, COL_BLACK);
+        gfx_hline(w->x + w->w - f, w->y + c, f, COL_BLACK);
+        gfx_hline(w->x, w->y + w->h - 1 - c, f, COL_BLACK);
+        gfx_hline(w->x + w->w - f, w->y + w->h - 1 - c, f, COL_BLACK);
+    }
 }
 
 static int menu_title_x(window_t *w, int i)
 {
-    int x = w->x + 1 + 6;
+    int x = w->cx + 6;
     for (int k = 0; k < i; k++)
         x += gfx_text_width(w->menus[k].title) + 16;
     return x;
 }
 
-static int menubar_y(window_t *w) { return w->y + 1 + TITLE_H + 1; }
+static int menubar_y(window_t *w) { return w->y + frame_of(w) + TITLE_H + 1; }
 
 static int menubar_hit(window_t *w, int x, int y)
 {
@@ -268,117 +518,38 @@ static int menubar_hit(window_t *w, int x, int y)
     return -1;
 }
 
-static void dropdown_rect(int *x, int *y, int *w, int *h)
-{
-    const menu_t *m = &menu_win->menus[menu_idx];
-    int width = 0, height = 4;
-    for (int i = 0; i < m->count; i++) {
-        width = MAX(width, gfx_text_width(m->items[i].label));
-        height += strcmp(m->items[i].label, "-") ? ITEM_H : SEP_H;
-    }
-    *w = MAX(width + 32, 140);
-    *h = height;
-    *x = menu_title_x(menu_win, menu_idx) - 6;
-    *y = menubar_y(menu_win) + MENU_H;
-    if (*x + *w > scr_w - 2)
-        *x = scr_w - 2 - *w;
-}
-
-static int dropdown_item_at(int px, int py)
-{
-    int x, y, w, h;
-    dropdown_rect(&x, &y, &w, &h);
-    if (px < x || px >= x + w || py < y || py >= y + h)
-        return -2;      /* outside */
-    const menu_t *m = &menu_win->menus[menu_idx];
-    int iy = y + 2;
-    for (int i = 0; i < m->count; i++) {
-        bool sep = !strcmp(m->items[i].label, "-");
-        int ih = sep ? SEP_H : ITEM_H;
-        if (py >= iy && py < iy + ih)
-            return sep ? -1 : i;
-        iy += ih;
-    }
-    return -1;
-}
-
-static window_t *icon_at(int x, int y)
-{
-    if (y < scr_h - ICON_AREA_H)
-        return NULL;
-    int slot = 0;
-    for (int i = 0; i < nwins; i++) {
-        if (!wins[i]->minimized)
-            continue;
-        int sx = 8 + slot * ICON_SLOT;
-        if (x >= sx && x < sx + ICON_SLOT)
-            return wins[i];
-        slot++;
-    }
-    return NULL;
-}
-
-/* ---- drawing ---------------------------------------------------------------------------- */
-
-static void draw_button_glyph(int bx, int by, int n, bool zoomed_now)
-{
-    int cx = bx + BTN_W / 2, cy = by + BTN_H / 2;
-    if (n == 0) {                       /* down triangle */
-        for (int i = 0; i < 4; i++)
-            gfx_hline(cx - 4 + i, cy - 2 + i, 9 - 2 * i, COL_BLACK);
-    } else if (n == 1) {                /* up triangle, or a diamond when zoomed */
-        if (zoomed_now) {
-            for (int i = 0; i < 4; i++) {
-                gfx_hline(cx - i, cy - 5 + i, 2 * i + 1, COL_BLACK);
-                gfx_hline(cx - i, cy + 3 - i, 2 * i + 1, COL_BLACK);
-            }
-        } else {
-            for (int i = 0; i < 4; i++)
-                gfx_hline(cx - i, cy - 2 + i, 2 * i + 1, COL_BLACK);
-            gfx_hline(cx - 4, cy + 2, 9, COL_BLACK);
-        }
-    } else {                            /* close cross */
-        for (int d = -3; d <= 3; d++) {
-            gfx_fill(cx + d - 1, cy + d, 2, 1, COL_BLACK);
-            gfx_fill(cx - d - 1, cy + d, 2, 1, COL_BLACK);
-        }
-    }
-}
-
 static void draw_window(window_t *w)
 {
     bool active = (w == focus);
     gfx_reset_view();
-    gfx_rect(w->x, w->y, w->w, w->h, COL_BLACK);
-    int tx = w->x + 1, ty = w->y + 1, tw = w->w - 2;
-    uint32_t tbg = active ? COL_BLUE : COL_WHITE, tfg = active ? COL_WHITE : COL_BLACK;
+    draw_frame(w, active);
+    int f = frame_of(w), tx = w->x + f, ty = w->y + f, tw = w->w - 2 * f;
+    uint32_t tbg = active ? theme.title_active : theme.title_inactive;
+    uint32_t tfg = active ? theme.title_active_text : theme.title_inactive_text;
     gfx_fill(tx, ty, tw, TITLE_H, tbg);
-
-    for (int n = 0; n < 3; n++) {
-        int bx = title_button_x(w, n), by = w->y + 3;
-        gfx_round_rect(bx, by, BTN_W, BTN_H, COL_BLACK, COL_WHITE);
-        draw_button_glyph(bx, by, n, zoomed == w);
-    }
-    int title_right = title_button_x(w, 0) - 4;
-    gfx_set_view(tx, ty, title_right - tx, TITLE_H);
-    int text_w = MIN(gfx_text_width(w->title), title_right - tx - 8);
-    int text_x = MAX((tw - text_w) / 2, 4);
-    if (text_x + text_w > title_right - tx - 4)
-        text_x = 4;
-    gfx_text(text_x, 2, w->title, tfg, COL_NONE);
+    sysbox(tx, ty, active);
+    int min_x, max_x;
+    title_buttons(w, &min_x, &max_x);
+    title_button(min_x, ty, 0);
+    if (!w->no_maximize)
+        title_button(max_x, ty, w->maximized ? 2 : 1);
+    int left = tx + TITLE_H + 1, right = min_x;
+    gfx_set_view(left, ty, right - left, TITLE_H);
+    int text_w = gfx_text_width(w->title), space = right - left;
+    gfx_text(text_w < space ? (space - text_w) / 2 : 4, 2, w->title, tfg, COL_NONE);
     gfx_reset_view();
     gfx_hline(tx, ty + TITLE_H, tw, COL_BLACK);
 
     if (w->nmenus) {
         int y = menubar_y(w);
         gfx_set_view(tx, y, tw, MENU_H);
-        gfx_fill(0, 0, tw, MENU_H, COL_WHITE);
+        gfx_fill(0, 0, tw, MENU_H, theme.menu);
         for (int i = 0; i < w->nmenus; i++) {
             int mxp = menu_title_x(w, i) - tx;
-            bool open = (menu_win == w && menu_idx == i);
+            bool open = menu_win == w && menu_open == &w->menus[i];
             if (open)
-                gfx_fill(mxp - 6, 0, gfx_text_width(w->menus[i].title) + 12, MENU_H, COL_BLACK);
-            gfx_text(mxp, 2, w->menus[i].title, open ? COL_WHITE : COL_BLACK, COL_NONE);
+                gfx_fill(mxp - 6, 0, gfx_text_width(w->menus[i].title) + 12, MENU_H, theme.highlight);
+            gfx_text(mxp, 2, w->menus[i].title, open ? theme.highlight_text : theme.menu_text, COL_NONE);
         }
         gfx_reset_view();
         gfx_hline(tx, y + MENU_H, tw, COL_BLACK);
@@ -392,158 +563,190 @@ static void draw_window(window_t *w)
     }
 }
 
-static void draw_icon_area(void)
+static void draw_icons(void)
 {
-    int y0 = scr_h - ICON_AREA_H;
     gfx_reset_view();
-    gfx_dither(0, y0, scr_w, ICON_AREA_H, COL_CYAN, COL_LIGHTCYAN);
-    gfx_hline(0, y0, scr_w, COL_BLACK);
-    int slot = 0;
     for (int i = 0; i < nwins; i++) {
         window_t *w = wins[i];
         if (!w->minimized)
             continue;
-        int sx = 8 + slot * ICON_SLOT;
-        slot++;
+        int x, y;
+        icon_xy(w, &x, &y);
+        int ix = x + (ICON_CELL_W - 32) / 2, iy = y + 4;
         if (w->on_icon_paint)
-            w->on_icon_paint(w, sx + (ICON_SLOT - 32) / 2, y0 + 8);
+            w->on_icon_paint(w, ix, iy);
         else
-            icon_draw(w->icon, sx + (ICON_SLOT - 32) / 2, y0 + 8);
-        char label[11];
-        strlcpy(label, w->title, sizeof label);
-        int lw = gfx_text_width(label);
-        int lx = sx + (ICON_SLOT - lw) / 2;
-        if (w == focus) {
-            gfx_fill(lx - 2, y0 + 44, lw + 4, FONT_H + 2, COL_BLACK);
-            gfx_text(lx, y0 + 45, label, COL_WHITE, COL_NONE);
-        } else {
-            gfx_fill(lx - 2, y0 + 44, lw + 4, FONT_H + 2, COL_WHITE);
-            gfx_text(lx, y0 + 45, label, COL_BLACK, COL_NONE);
-        }
-    }
-
-    /* status corner: network and time */
-    rtc_time_t t;
-    rtc_read(&t);
-    char buf[40];
-    ksnprintf(buf, sizeof buf, "%02d:%02d", t.hour, t.min);
-    int bw = gfx_text_width(buf) + 12;
-    int bx = scr_w - bw - 8, by = y0 + ICON_AREA_H - 28;
-    gfx_round_rect(bx, by, bw, 22, COL_BLACK, COL_WHITE);
-    gfx_text(bx + 6, by + 3, buf, COL_BLACK, COL_NONE);
-    if (net_if) {
-        if (net_if->ip) {
-            char ip[16];
-            ip_to_str(net_if->ip, ip);
-            ksnprintf(buf, sizeof buf, "Net %s", ip);
-        } else {
-            strlcpy(buf, "Net: connecting", sizeof buf);
-        }
-        int nw = gfx_text_width(buf) + 12;
-        gfx_round_rect(bx - nw - 6, by, nw, 22, COL_BLACK, COL_WHITE);
-        gfx_text(bx - nw, by + 3, buf, COL_BLACK, COL_NONE);
+            icon_draw(w->icon, ix, iy);
+        ui_icon_label(x + ICON_CELL_W / 2, y + 38, ICON_CELL_W - 4, w->title, w == focus, COL_WHITE, theme.desktop);
     }
 }
 
-static void draw_dropdown(void)
+static void menu_rect(int *x, int *y, int *w, int *h)
+{
+    int width = 0, height = 4;
+    for (int i = 0; i < menu_open->count; i++) {
+        width = MAX(width, gfx_text_width(menu_open->items[i].label));
+        height += strcmp(menu_open->items[i].label, "-") ? ITEM_H : SEP_H;
+    }
+    *w = MAX(width + 32, 140);
+    *h = height;
+    *x = menu_x;
+    *y = menu_above ? menu_y - *h : menu_y;
+    if (*x + *w > scr_w - 2) *x = scr_w - 2 - *w;
+    if (*y + *h > scr_h - 2) *y = MAX(menu_y - *h - TITLE_H, 0);
+    if (*y < 0) *y = 0;
+}
+
+static int menu_item_at(int px, int py)
 {
     int x, y, w, h;
-    dropdown_rect(&x, &y, &w, &h);
-    gfx_reset_view();
-    gfx_fill(x + 3, y + 3, w, h, COL_BLACK);          /* shadow */
-    gfx_fill(x, y, w, h, COL_WHITE);
-    gfx_rect(x, y, w, h, COL_BLACK);
-    const menu_t *m = &menu_win->menus[menu_idx];
+    menu_rect(&x, &y, &w, &h);
+    if (px < x || px >= x + w || py < y || py >= y + h)
+        return -2;
     int iy = y + 2;
-    for (int i = 0; i < m->count; i++) {
-        if (!strcmp(m->items[i].label, "-")) {
+    for (int i = 0; i < menu_open->count; i++) {
+        bool sep = !strcmp(menu_open->items[i].label, "-");
+        int ih = sep ? SEP_H : ITEM_H;
+        if (py >= iy && py < iy + ih)
+            return sep ? -1 : i;
+        iy += ih;
+    }
+    return -1;
+}
+
+static void draw_menu(void)
+{
+    int x, y, w, h;
+    menu_rect(&x, &y, &w, &h);
+    gfx_reset_view();
+    gfx_fill(x + 3, y + 3, w, h, COL_BLACK);
+    gfx_fill(x, y, w, h, theme.menu);
+    gfx_rect(x, y, w, h, COL_BLACK);
+    int iy = y + 2;
+    for (int i = 0; i < menu_open->count; i++) {
+        if (!strcmp(menu_open->items[i].label, "-")) {
             gfx_hline(x + 1, iy + SEP_H / 2, w - 2, COL_BLACK);
             iy += SEP_H;
             continue;
         }
-        bool hot = (i == menu_hover);
+        bool hot = i == menu_hover;
         if (hot)
-            gfx_fill(x + 2, iy, w - 4, ITEM_H, COL_BLACK);
-        gfx_text(x + 14, iy + 1, m->items[i].label, hot ? COL_WHITE : COL_BLACK, COL_NONE);
+            gfx_fill(x + 2, iy, w - 4, ITEM_H, theme.highlight);
+        gfx_text(x + 14, iy + 1, menu_open->items[i].label, hot ? theme.highlight_text : theme.menu_text, COL_NONE);
         iy += ITEM_H;
     }
 }
 
-static void dlg_buttons(int *okx, int *cx, int *by)
+/* ---- dialog boxes ------------------------------------------------------------------ */
+
+#define DBTN_W 88
+#define DBTN_H 26
+
+static const char *const task_buttons[6] = { "Switch To", "End Task", "Cancel", "Cascade", "Tile", "Arrange Icons" };
+
+static int dlg_button_count(void)
 {
-    *by = dlg.y + dlg.h - 38;
-    if (dlg.kind == DLG_MESSAGE) {
-        *okx = dlg.x + (dlg.w - 84) / 2;
-        *cx = -1000;
-    } else {
-        *okx = dlg.x + dlg.w / 2 - 84 - 8;
-        *cx = dlg.x + dlg.w / 2 + 8;
+    switch (dlg.kind) {
+    case DLG_MESSAGE: return 1;
+    case DLG_TASKS:   return 6;
+    default:          return 2;
     }
+}
+
+static const char *dlg_button_label(int i)
+{
+    if (dlg.kind == DLG_TASKS)
+        return task_buttons[i];
+    return i == 0 ? "OK" : "Cancel";
+}
+
+static void dlg_button_rect(int i, int *x, int *y, int *w)
+{
+    if (dlg.kind == DLG_TASKS) {
+        *w = (dlg.w - 48 - 2 * 8) / 3;
+        *x = dlg.x + 24 + (i % 3) * (*w + 8);
+        *y = dlg.y + dlg.h - 2 * (DBTN_H + 8) - 4 + (i / 3) * (DBTN_H + 8);
+        return;
+    }
+    int n = dlg_button_count();
+    *w = DBTN_W;
+    *x = dlg.x + (dlg.w - n * DBTN_W - (n - 1) * 16) / 2 + i * (DBTN_W + 16);
+    *y = dlg.y + dlg.h - DBTN_H - 14;
+}
+
+static void dlg_list_rect(int *x, int *y, int *w, int *h)
+{
+    *x = dlg.x + 24;
+    *y = dlg.y + TITLE_H + 16;
+    *w = dlg.w - 48;
+    *h = dlg.h - TITLE_H - 16 - 2 * (DBTN_H + 8) - 16;
 }
 
 static void draw_dialog(void)
 {
     gfx_reset_view();
     gfx_fill(dlg.x + 6, dlg.y + 6, dlg.w, dlg.h, COL_BLACK);
-    gfx_fill(dlg.x, dlg.y, dlg.w, dlg.h, COL_WHITE);
+    gfx_fill(dlg.x, dlg.y, dlg.w, dlg.h, theme.face);
     gfx_rect(dlg.x, dlg.y, dlg.w, dlg.h, COL_BLACK);
-    gfx_rect(dlg.x + 1, dlg.y + 1, dlg.w - 2, dlg.h - 2, COL_BLACK);
-    gfx_rect(dlg.x + 5, dlg.y + 5, dlg.w - 10, dlg.h - 10, COL_BLACK);
-    gfx_fill(dlg.x + 6, dlg.y + 6, dlg.w - 12, 22, COL_BLUE);
-    gfx_text_center(dlg.x, dlg.y + 9, dlg.w, dlg.title, COL_WHITE, COL_NONE);
-    int ty = dlg.y + 40;
-    for (int i = 0; i < dlg.nlines; i++) {
-        gfx_text_n(dlg.x + 24, ty, dlg.text + dlg.line_start[i], dlg.line_len[i], COL_BLACK, COL_NONE);
-        ty += FONT_H + 2;
-    }
-    if (dlg.kind == DLG_PROMPT) {
-        ty += 4;
-        if (dlg.label[0]) {
-            gfx_text(dlg.x + 24, ty, dlg.label, COL_BLACK, COL_NONE);
-            ty += FONT_H + 4;
+    gfx_rect(dlg.x + 1, dlg.y + 1, dlg.w - 2, dlg.h - 2, theme.border_active);
+    gfx_rect(dlg.x + 2, dlg.y + 2, dlg.w - 4, dlg.h - 4, theme.border_active);
+    gfx_rect(dlg.x + 3, dlg.y + 3, dlg.w - 6, dlg.h - 6, COL_BLACK);
+    int tx = dlg.x + 4, ty = dlg.y + 4, tw = dlg.w - 8;
+    gfx_fill(tx, ty, tw, TITLE_H, theme.title_active);
+    sysbox(tx, ty, true);
+    gfx_text_center(tx + TITLE_H, ty + 2, tw - TITLE_H, dlg.title, theme.title_active_text, COL_NONE);
+    gfx_hline(tx, ty + TITLE_H, tw, COL_BLACK);
+
+    if (dlg.kind == DLG_TASKS) {
+        int lx, ly, lw, lh;
+        dlg_list_rect(&lx, &ly, &lw, &lh);
+        const char *names[MAX_WINDOWS];
+        for (int i = 0; i < dlg.ntasks; i++)
+            names[i] = dlg.tasks[i]->title;
+        ui_list(lx, ly, lw, lh, names, dlg.ntasks, dlg.sel, 0);
+    } else {
+        int text_x = dlg.x + 24, ty2 = dlg.y + TITLE_H + 18;
+        if (dlg.kind != DLG_PROMPT) {
+            /* an information (i) or question (?) sign */
+            int cx = dlg.x + 36, cy = ty2 + 14;
+            gfx_fill_circle(cx, cy, 14, dlg.kind == DLG_CONFIRM ? COL_WHITE : COL_WHITE);
+            gfx_circle(cx, cy, 14, COL_BLACK);
+            gfx_text_bold(cx - 4, cy - 8, dlg.kind == DLG_CONFIRM ? "?" : "i", COL_BLUE);
+            text_x = dlg.x + 64;
         }
-        int bw = dlg.w - 48;
-        gfx_fill(dlg.x + 24, ty, bw, 22, COL_WHITE);
-        gfx_rect(dlg.x + 24, ty, bw, 22, COL_BLACK);
-        int maxc = (bw - 12) / FONT_W - 1;
-        int len = strlen(dlg.input), start = len > maxc ? len - maxc : 0;
-        int w = gfx_text(dlg.x + 30, ty + 3, dlg.input + start, COL_BLACK, COL_NONE);
-        gfx_vline(dlg.x + 30 + w + 1, ty + 3, FONT_H, COL_BLACK);
+        for (int i = 0; i < dlg.nlines; i++) {
+            gfx_text_n(text_x, ty2, dlg.text + dlg.line_start[i], dlg.line_len[i], COL_BLACK, COL_NONE);
+            ty2 += FONT_H + 2;
+        }
+        if (dlg.kind == DLG_PROMPT) {
+            if (dlg.label[0]) {
+                gfx_text(dlg.x + 24, ty2, dlg.label, COL_BLACK, COL_NONE);
+                ty2 += FONT_H + 6;
+            }
+            int bw = dlg.w - 48;
+            ui_sunken(dlg.x + 24, ty2, bw, 24, COL_WHITE);
+            int maxc = (bw - 12) / FONT_W - 1;
+            int len = strlen(dlg.input), start = len > maxc ? len - maxc : 0;
+            int wpx = gfx_text(dlg.x + 30, ty2 + 4, dlg.input + start, COL_BLACK, COL_NONE);
+            gfx_vline(dlg.x + 30 + wpx + 1, ty2 + 4, FONT_H, COL_BLACK);
+        }
     }
-    int okx, cx, by;
-    dlg_buttons(&okx, &cx, &by);
-    ui_button(okx, by, 84, 26, "OK", dlg.pressed_ok, true);
-    if (dlg.kind != DLG_MESSAGE)
-        ui_button(cx, by, 84, 26, "Cancel", dlg.pressed_cancel, false);
+    for (int i = 0; i < dlg_button_count(); i++) {
+        int x, y, w;
+        dlg_button_rect(i, &x, &y, &w);
+        ui_button(x, y, w, DBTN_H, dlg_button_label(i), dlg.pressed == i, i == 0);
+    }
 }
-
-static void draw_all(void)
-{
-    layout();
-    gfx_reset_view();
-    if (!nshown)
-        gfx_dither(0, 0, scr_w, scr_h - ICON_AREA_H, COL_CYAN, COL_LIGHTCYAN);
-    for (int i = 0; i < nshown; i++)
-        draw_window(shown[i]);
-    draw_icon_area();
-    if (menu_win)
-        draw_dropdown();
-    if (dlg.open)
-        draw_dialog();
-    gfx_reset_view();
-}
-
-/* ---- dialogs ------------------------------------------------------------------------------- */
 
 static void dlg_open(int kind, const char *title, const char *text)
 {
     memset(&dlg, 0, sizeof dlg);
     dlg.kind = kind;
+    dlg.pressed = -1;
     strlcpy(dlg.title, title, sizeof dlg.title);
     strlcpy(dlg.text, text, sizeof dlg.text);
-    dlg.w = MIN(440, scr_w - 40);
-    int maxc = (dlg.w - 48) / FONT_W;
-    /* word wrap */
+    dlg.w = MIN(kind == DLG_PROMPT ? 400 : 440, scr_w - 40);
+    int maxc = (dlg.w - (kind == DLG_PROMPT ? 48 : 88)) / FONT_W;
     int pos = 0, len = strlen(dlg.text);
     while (pos < len && dlg.nlines < 24) {
         int end = pos, last_space = -1;
@@ -561,13 +764,18 @@ static void dlg_open(int kind, const char *title, const char *text)
         if (pos < len && (dlg.text[pos] == '\n' || dlg.text[pos] == ' '))
             pos++;
     }
-    dlg.h = 40 + dlg.nlines * (FONT_H + 2) + 56;
+    dlg.h = TITLE_H + 18 + MAX(dlg.nlines * (FONT_H + 2), kind == DLG_PROMPT ? 0 : 32) + DBTN_H + 40;
     if (kind == DLG_PROMPT)
-        dlg.h += 34;
+        dlg.h += 58;
+    if (kind == DLG_TASKS) {
+        dlg.w = MIN(420, scr_w - 40);
+        dlg.h = 330;
+    }
     dlg.x = (scr_w - dlg.w) / 2;
-    dlg.y = (scr_h - ICON_AREA_H - dlg.h) / 2;
+    dlg.y = (scr_h - dlg.h) / 3;
     dlg.open = true;
     menu_win = NULL;
+    menu_open = NULL;
     capture = NULL;
     dirty = true;
 }
@@ -589,10 +797,20 @@ void wm_prompt(const char *title, const char *label, const char *initial,
     strlcpy(dlg.input, initial ? initial : "", sizeof dlg.input);
     dlg.prompt_cb = cb;
     dlg.ctx = ctx;
-    dlg.h += 6;
 }
 
-static void dlg_finish(bool ok)
+void wm_task_list(void)
+{
+    dlg_open(DLG_TASKS, "Task List", "");
+    for (int i = nwins - 1; i >= 0; i--)
+        dlg.tasks[dlg.ntasks++] = wins[i];
+    dlg.sel = 0;
+    for (int i = 0; i < dlg.ntasks; i++)
+        if (dlg.tasks[i] == focus)
+            dlg.sel = i;
+}
+
+static void dlg_finish(int button)
 {
     int kind = dlg.kind;
     void (*ccb)(void *, bool) = dlg.confirm_cb;
@@ -600,20 +818,35 @@ static void dlg_finish(bool ok)
     void *ctx = dlg.ctx;
     char input[64];
     strlcpy(input, dlg.input, sizeof input);
+    window_t *task = dlg.sel >= 0 && dlg.sel < dlg.ntasks ? dlg.tasks[dlg.sel] : NULL;
     dlg.open = false;
     dirty = true;
-    if (kind == DLG_CONFIRM && ccb)
+    bool ok = button == 0;
+    if (kind == DLG_CONFIRM && ccb) {
         ccb(ctx, ok);
-    else if (kind == DLG_PROMPT && pcb)
+    } else if (kind == DLG_PROMPT && pcb) {
         pcb(ctx, ok, input);
+    } else if (kind == DLG_TASKS) {
+        if (task && !alive(task))
+            task = NULL;
+        switch (button) {
+        case 0: if (task) wm_restore(task); break;
+        case 1: if (task) wm_close(task); break;
+        case 3: wm_cascade(); break;
+        case 4: wm_tile(); break;
+        case 5: wm_arrange_icons(); break;
+        }
+    }
 }
 
 static void dlg_key(int key)
 {
-    if (key == KEY_ENTER) {
-        dlg_finish(true);
+    if (dlg.kind == DLG_TASKS && (key == KEY_UP || key == KEY_DOWN)) {
+        dlg.sel = CLAMP(dlg.sel + (key == KEY_UP ? -1 : 1), 0, dlg.ntasks - 1);
+    } else if (key == KEY_ENTER) {
+        dlg_finish(0);
     } else if (key == KEY_ESC) {
-        dlg_finish(false);
+        dlg_finish(dlg.kind == DLG_TASKS ? 2 : 1);
     } else if (dlg.kind == DLG_PROMPT) {
         int len = strlen(dlg.input);
         if (key == KEY_BACKSPACE && len)
@@ -626,71 +859,125 @@ static void dlg_key(int key)
     dirty = true;
 }
 
-static void dlg_mouse(bool down)
+static int dlg_button_at(int x, int y)
 {
-    int okx, cx, by;
-    dlg_buttons(&okx, &cx, &by);
-    bool on_ok = ui_hit(mx, my, okx, by, 84, 26);
-    bool on_cancel = dlg.kind != DLG_MESSAGE && ui_hit(mx, my, cx, by, 84, 26);
+    for (int i = 0; i < dlg_button_count(); i++) {
+        int bx, by, bw;
+        dlg_button_rect(i, &bx, &by, &bw);
+        if (ui_hit(x, y, bx, by, bw, DBTN_H))
+            return i;
+    }
+    return -1;
+}
+
+static void dlg_mouse(bool down, bool dbl)
+{
+    if (down && dlg.kind == DLG_TASKS) {
+        int lx, ly, lw, lh;
+        dlg_list_rect(&lx, &ly, &lw, &lh);
+        int i = ui_list_hit(mx, my, lx, ly, lw, lh, dlg.ntasks, 0);
+        if (i >= 0) {
+            dlg.sel = i;
+            if (dbl)
+                dlg_finish(0);
+            dirty = true;
+            return;
+        }
+    }
+    int b = dlg_button_at(mx, my);
     if (down) {
-        dlg.pressed_ok = on_ok;
-        dlg.pressed_cancel = on_cancel;
+        dlg.pressed = b;
     } else {
-        bool ok = dlg.pressed_ok && on_ok, cancel = dlg.pressed_cancel && on_cancel;
-        dlg.pressed_ok = dlg.pressed_cancel = false;
-        if (ok)
-            dlg_finish(true);
-        else if (cancel)
-            dlg_finish(false);
+        int was = dlg.pressed;
+        dlg.pressed = -1;
+        if (was >= 0 && was == b)
+            dlg_finish(b);
     }
     dirty = true;
 }
 
-/* ---- menus ------------------------------------------------------------------------------------ */
+/* ---- menus ------------------------------------------------------------------------- */
 
-static void menu_open(window_t *w, int idx)
+static void menu_show(window_t *w, const menu_t *m, int idx, int x, int y)
 {
     menu_win = w;
+    menu_open = m;
     menu_idx = idx;
     menu_hover = -1;
+    menu_x = x;
+    menu_y = y;
+    menu_above = false;
     dirty = true;
+}
+
+static void menu_bar_open(window_t *w, int idx)
+{
+    menu_show(w, &w->menus[idx], idx, menu_title_x(w, idx) - 6, menubar_y(w) + MENU_H);
+}
+
+static void sys_menu_open(window_t *w)
+{
+    int x, y;
+    if (w->minimized) {
+        icon_xy(w, &x, &y);
+        menu_show(w, &sys_menu, -1, x, y);
+        menu_above = true;
+    } else {
+        menu_show(w, &sys_menu, -1, w->x + frame_of(w), w->y + frame_of(w) + TITLE_H + 1);
+    }
 }
 
 static void menu_close(void)
 {
     menu_win = NULL;
+    menu_open = NULL;
     menu_idx = -1;
     dirty = true;
+}
+
+static void system_command(window_t *w, int cmd)
+{
+    switch (cmd) {
+    case SC_RESTORE:  wm_restore(w); break;
+    case SC_MINIMIZE: wm_minimize(w); break;
+    case SC_MAXIMIZE: wm_maximize(w); break;
+    case SC_CLOSE:    wm_close(w); break;
+    case SC_TASKS:    wm_task_list(); break;
+    }
 }
 
 static void menu_choose(int item)
 {
     window_t *w = menu_win;
-    int cmd = w->menus[menu_idx].items[item].cmd;
+    const menu_t *m = menu_open;
+    int cmd = m->items[item].cmd;
     menu_close();
-    if (w->on_command)
+    if (m == &sys_menu)
+        system_command(w, cmd);
+    else if (w->on_command)
         w->on_command(w, cmd);
 }
 
 static void menu_key(int key)
 {
-    const menu_t *m = &menu_win->menus[menu_idx];
+    const menu_t *m = menu_open;
     switch (key) {
     case KEY_ESC:
         menu_close();
         break;
     case KEY_LEFT:
-        menu_open(menu_win, (menu_idx + menu_win->nmenus - 1) % menu_win->nmenus);
-        break;
     case KEY_RIGHT:
-        menu_open(menu_win, (menu_idx + 1) % menu_win->nmenus);
+        if (menu_idx >= 0 && menu_win->nmenus) {
+            int n = menu_win->nmenus;
+            menu_bar_open(menu_win, (menu_idx + (key == KEY_LEFT ? n - 1 : 1)) % n);
+            menu_hover = 0;
+        }
         break;
     case KEY_UP:
     case KEY_DOWN: {
         int dir = key == KEY_UP ? -1 : 1, i = menu_hover;
         for (int n = 0; n < m->count; n++) {
             i = (i + dir + m->count) % m->count;
-            if (i < 0) i = m->count - 1;
             if (strcmp(m->items[i].label, "-"))
                 break;
         }
@@ -705,7 +992,7 @@ static void menu_key(int key)
     dirty = true;
 }
 
-/* ---- input ------------------------------------------------------------------------------------ */
+/* ---- input --------------------------------------------------------------------------- */
 
 static void send_mouse(window_t *w, int ev)
 {
@@ -715,69 +1002,140 @@ static void send_mouse(window_t *w, int ev)
 
 static void handle_press(void)
 {
+    uint32_t now = timer_ms();
+    bool dbl = now - last_click_time < dblclick_ms && ABS_DIFF(mx, last_click_x) < 5 && ABS_DIFF(my, last_click_y) < 5;
+    last_click_time = dbl ? 0 : now;
+    last_click_x = mx;
+    last_click_y = my;
+
     if (dlg.open) {
-        dlg_mouse(true);
+        dlg_mouse(true, dbl);
         return;
     }
-    if (menu_win) {
-        int item = dropdown_item_at(mx, my);
+    if (menu_open) {
+        int item = menu_item_at(mx, my);
         if (item >= 0) {
             menu_choose(item);
             return;
         }
         if (item == -1)
-            return;     /* separator: keep the menu open */
-        int t = menubar_hit(menu_win, mx, my);
-        if (t >= 0 && t != menu_idx)
-            menu_open(menu_win, t);
-        else
-            menu_close();
-        return;
+            return;     /* on a separator: keep it open */
+        int t = menu_idx >= 0 ? menubar_hit(menu_win, mx, my) : -1;
+        if (t >= 0 && t != menu_idx) {
+            menu_bar_open(menu_win, t);
+            return;
+        }
+        menu_close();
+        if (!dbl)
+            return;     /* the second click of a double-click carries on below */
     }
 
-    uint32_t now = timer_ms();
-    bool dbl = now - last_click_time < 450 && ABS_DIFF(mx, last_click_x) < 5 && ABS_DIFF(my, last_click_y) < 5;
-    last_click_time = dbl ? 0 : now;
-    last_click_x = mx;
-    last_click_y = my;
-
-    if (my >= scr_h - ICON_AREA_H) {
-        window_t *w = icon_at(mx, my);
-        if (w) {
-            wm_focus(w);
+    int ht = HT_NONE, edges = 0;
+    window_t *w = window_at(mx, my, &ht, &edges);
+    if (!w) {
+        window_t *ic = icon_at(mx, my);
+        if (ic) {
+            focus = ic;
             if (dbl)
-                wm_restore(w);
+                wm_restore(ic);
+            else
+                sys_menu_open(ic);
+        } else if (dbl) {
+            wm_task_list();         /* double-click on the desktop */
         }
         dirty = true;
         return;
     }
-    window_t *w = window_at(mx, my);
-    if (!w)
-        return;
     wm_focus(w);
-    dirty = true;
-    int b = title_button_at(w, mx, my);
-    if (b == 0) {
-        wm_minimize(w);
-    } else if (b == 1) {
-        wm_toggle_zoom(w);
-    } else if (b == 2) {
-        wm_close(w);
-    } else if (my < w->y + 1 + TITLE_H) {
+    switch (ht) {
+    case HT_SYSBOX:
         if (dbl)
-            wm_toggle_zoom(w);
-    } else if (menubar_hit(w, mx, my) >= 0) {
-        menu_open(w, menubar_hit(w, mx, my));
-    } else if (mx >= w->cx && mx < w->cx + w->cw && my >= w->cy && my < w->cy + w->ch) {
+            wm_close(w);
+        else
+            sys_menu_open(w);
+        break;
+    case HT_MIN:
+        wm_minimize(w);
+        break;
+    case HT_MAX:
+        wm_toggle_zoom(w);
+        break;
+    case HT_TITLE:
+    case HT_BORDER:
+        if (dbl && ht == HT_TITLE) {
+            if (!w->no_maximize)
+                wm_toggle_zoom(w);
+        } else if (!w->maximized && (ht == HT_TITLE || w->resizable)) {
+            drag = (typeof(drag)){ DRAG_PENDING, ht == HT_BORDER ? edges : 0, w, mx, my,
+                                   w->x, w->y, w->w, w->h, w->x, w->y, w->w, w->h };
+        }
+        break;
+    case HT_MENU: {
+        int t = menubar_hit(w, mx, my);
+        if (t >= 0)
+            menu_bar_open(w, t);
+        break;
+    }
+    case HT_CLIENT:
         capture = w;
         send_mouse(w, dbl ? EV_DBLCLICK : EV_DOWN);
+        break;
     }
+}
+
+static void drag_update(void)
+{
+    window_t *w = drag.w;
+    int dx = mx - drag.sx, dy = my - drag.sy;
+    if (drag.mode == DRAG_PENDING) {
+        if (ABS_DIFF(mx, drag.sx) < 3 && ABS_DIFF(my, drag.sy) < 3)
+            return;
+        drag.mode = DRAG_ACTIVE;
+    }
+    int minw = w->min_w + 2 * frame_of(w), minh = w->min_h + deco_h(w);
+    if (!drag.edges) {
+        drag.nx = CLAMP(drag.ox + dx, -drag.ow + 64, scr_w - 64);
+        drag.ny = CLAMP(drag.oy + dy, 0, scr_h - TITLE_H - 8);
+        drag.nw = drag.ow;
+        drag.nh = drag.oh;
+    } else {
+        int x1 = drag.ox, y1 = drag.oy, x2 = drag.ox + drag.ow, y2 = drag.oy + drag.oh;
+        if (drag.edges & EDGE_L) x1 = MIN(drag.ox + dx, x2 - minw);
+        if (drag.edges & EDGE_R) x2 = MAX(drag.ox + drag.ow + dx, x1 + minw);
+        if (drag.edges & EDGE_T) y1 = MIN(drag.oy + dy, y2 - minh);
+        if (drag.edges & EDGE_B) y2 = MAX(drag.oy + drag.oh + dy, y1 + minh);
+        drag.nx = x1;
+        drag.ny = MAX(y1, 0);
+        drag.nw = x2 - x1;
+        drag.nh = y2 - drag.ny;
+    }
+    gfx_outline_show(drag.nx, drag.ny, drag.nw, drag.nh, FRAME);
+}
+
+static void drag_finish(void)
+{
+    if (drag.mode == DRAG_ACTIVE && drag.w && alive(drag.w)) {
+        gfx_outline_hide();
+        window_t *w = drag.w;
+        w->x = drag.nx;
+        w->y = drag.ny;
+        w->w = drag.nw;
+        w->h = drag.nh;
+        update_client(w);
+        dirty = true;
+    }
+    drag.mode = DRAG_NONE;
+    drag.w = NULL;
 }
 
 static void handle_release(int new_buttons)
 {
     if (dlg.open) {
-        dlg_mouse(false);
+        dlg_mouse(false, false);
+        return;
+    }
+    if (drag.mode != DRAG_NONE) {
+        drag_finish();
         return;
     }
     if (capture) {
@@ -789,36 +1147,55 @@ static void handle_release(int new_buttons)
     }
 }
 
+static void update_pointer_shape(void)
+{
+    int shape = CURSOR_ARROW;
+    int e = drag.mode != DRAG_NONE ? drag.edges : 0;
+    if (drag.mode == DRAG_NONE && !menu_open && !dlg.open) {
+        int ht = HT_NONE;
+        if (window_at(mx, my, &ht, &e) && ht != HT_BORDER)
+            e = 0;
+    }
+    if ((e & (EDGE_L | EDGE_T)) == (EDGE_L | EDGE_T) || (e & (EDGE_R | EDGE_B)) == (EDGE_R | EDGE_B))
+        shape = CURSOR_SIZE_D1;
+    else if ((e & (EDGE_R | EDGE_T)) == (EDGE_R | EDGE_T) || (e & (EDGE_L | EDGE_B)) == (EDGE_L | EDGE_B))
+        shape = CURSOR_SIZE_D2;
+    else if (e & (EDGE_L | EDGE_R))
+        shape = CURSOR_SIZE_H;
+    else if (e & (EDGE_T | EDGE_B))
+        shape = CURSOR_SIZE_V;
+    gfx_cursor_shape(shape);
+}
+
 static void handle_move(void)
 {
-    if (menu_win) {
-        int item = dropdown_item_at(mx, my);
+    if (drag.mode != DRAG_NONE) {
+        drag_update();
+    } else if (menu_open) {
+        int item = menu_item_at(mx, my);
         int hover = item >= 0 ? item : -1;
         if (hover != menu_hover) {
             menu_hover = hover;
             dirty = true;
         }
-        int t = menubar_hit(menu_win, mx, my);
+        int t = menu_idx >= 0 ? menubar_hit(menu_win, mx, my) : -1;
         if (t >= 0 && t != menu_idx)
-            menu_open(menu_win, t);
-        return;
-    }
-    if (capture)
+            menu_bar_open(menu_win, t);
+    } else if (capture) {
         send_mouse(capture, EV_MOVE);
+    }
+    update_pointer_shape();
 }
 
-static void cycle_focus(void)
+static void switch_next(void)
 {
-    if (!nwins)
+    if (nwins < 2 && !(nwins == 1 && wins[0]->minimized))
         return;
-    int i = 0;
-    while (i < nwins && wins[i] != focus)
-        i++;
-    window_t *next = wins[(i + 1) % nwins];
-    if (zoomed && !next->minimized)
-        zoomed = next;
-    focus = next;
-    dirty = true;
+    window_t *w = wins[0];                  /* the bottom window comes to the top */
+    if (w->minimized)
+        wm_restore(w);
+    else
+        wm_focus(w);
 }
 
 static void handle_key(int key, int mods)
@@ -827,12 +1204,12 @@ static void handle_key(int key, int mods)
         dlg_key(key);
         return;
     }
-    if (menu_win) {
+    if (menu_open) {
         menu_key(key);
         return;
     }
     if ((mods & MOD_ALT) && key == KEY_TAB) {
-        cycle_focus();
+        switch_next();
         return;
     }
     if ((mods & MOD_ALT) && key == KEY_F4) {
@@ -842,26 +1219,31 @@ static void handle_key(int key, int mods)
         return;
     }
     if ((mods & MOD_CTRL) && key == KEY_ESC) {
-        app_run("EXECUTIVE.EXE", NULL);
+        wm_task_list();
         return;
     }
-    if (focus && !focus->minimized && focus->nmenus) {
+    if (!focus)
+        return;
+    if ((mods & MOD_ALT) && key == ' ') {
+        sys_menu_open(focus);
+        menu_hover = 0;
+        return;
+    }
+    if (!focus->minimized && focus->nmenus) {
         if (key == KEY_F10) {
-            menu_open(focus, 0);
+            menu_bar_open(focus, 0);
             menu_hover = 0;
             return;
         }
         if ((mods & MOD_ALT) && isalpha(key)) {
             for (int i = 0; i < focus->nmenus; i++)
                 if (tolower(focus->menus[i].title[0]) == tolower(key)) {
-                    menu_open(focus, i);
+                    menu_bar_open(focus, i);
                     menu_hover = 0;
                     return;
                 }
         }
     }
-    if (!focus)
-        return;
     if (focus->minimized) {
         if (key == KEY_ENTER)
             wm_restore(focus);
@@ -878,7 +1260,24 @@ static int accel(int d)
     return a > 8 ? d * 2 : d;
 }
 
-/* ---- main loop ------------------------------------------------------------------------------------ */
+/* ---- main loop ------------------------------------------------------------------------- */
+
+static void draw_all(void)
+{
+    gfx_reset_view();
+    for (int i = 0; i < nwins; i++)
+        update_client(wins[i]);
+    desktop_fill(0, 0, scr_w, scr_h);
+    draw_icons();
+    for (int i = 0; i < nwins; i++)
+        if (!wins[i]->minimized)
+            draw_window(wins[i]);
+    if (menu_open)
+        draw_menu();
+    if (dlg.open)
+        draw_dialog();
+    gfx_reset_view();
+}
 
 void wm_init(void)
 {
@@ -889,7 +1288,6 @@ void wm_init(void)
 void wm_run(void)
 {
     uint32_t last_tick = timer_ms();
-    int last_minute = -1;
     for (;;) {
         input_poll();
         key_event_t k;
@@ -900,24 +1298,27 @@ void wm_run(void)
         while (mouse_get(&p)) {
             int nx, ny;
             if (p.absolute) {
-                nx = (int)((int64_t)p.x * (scr_w - 1) / 65535);
-                ny = (int)((int64_t)p.y * (scr_h - 1) / 65535);
+                nx = (int)(((int64_t)p.x * (scr_w - 1) + 32767) / 65535);
+                ny = (int)(((int64_t)p.y * (scr_h - 1) + 32767) / 65535);
             } else {
                 nx = CLAMP(mx + accel(p.dx), 0, scr_w - 1);
                 ny = CLAMP(my + accel(p.dy), 0, scr_h - 1);
             }
+            int buttons = p.buttons;
+            if (mouse_swap_buttons)
+                buttons = (buttons & ~3) | ((buttons & 1) << 1) | ((buttons & 2) >> 1);
             if (nx != mx || ny != my) {
                 mx = nx;
                 my = ny;
                 handle_move();
             }
-            if (p.buttons != mbuttons) {
+            if (buttons != mbuttons) {
                 int old = mbuttons;
-                mbuttons = p.buttons;
-                if (p.buttons & ~old)
+                mbuttons = buttons;
+                if (buttons & ~old)
                     handle_press();
-                if (old & ~p.buttons)
-                    handle_release(p.buttons);
+                if (old & ~buttons)
+                    handle_release(buttons);
             }
         }
 
@@ -929,12 +1330,6 @@ void wm_run(void)
             for (int i = 0; i < nwins; i++)
                 if (wins[i]->on_tick && !wins[i]->dead)
                     wins[i]->on_tick(wins[i]);
-            rtc_time_t t;
-            rtc_read(&t);
-            if (t.min != last_minute) {
-                last_minute = t.min;
-                dirty = true;
-            }
         }
 
         bury_dead();
@@ -956,7 +1351,7 @@ void wm_run(void)
     }
 }
 
-/* ---- ending the session --------------------------------------------------------------------------- */
+/* ---- ending the session ------------------------------------------------------------------ */
 
 void wm_end_session(bool restart)
 {

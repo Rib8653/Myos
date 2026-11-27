@@ -1,4 +1,4 @@
-/* RibOS 1.0 - PCI Express on arm64 (ECAM configuration space).
+/* RibOS - PCI Express on arm64 (ECAM configuration space).
  * After UEFI the firmware has already given every device its addresses
  * (BARs). When started directly by QEMU nobody has, so we hand out addresses
  * from the 32-bit memory window listed in the device tree. */

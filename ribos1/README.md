@@ -1,19 +1,18 @@
-# RibOS 1.0: an operating system written from scratch
+# RibOS 3.1: an operating system written from scratch
 
-RibOS 1.0 is a small graphical operating system with its **own kernel,
-drivers, network stack, file system and windowing system**. Nothing comes
-from Linux or any other OS. It starts the way the first Windows did: a tiled
-desktop, an "Executive" to launch programs, and a handful of built-in
-applications.
+RibOS is a small graphical operating system with its **own kernel, drivers,
+network stack, file system and windowing system**. Nothing comes from Linux
+or any other OS. It follows the path the early versions of Windows took:
+version 1.0 had tiled windows and an "Executive"; **version 3.1** has
+overlapping windows with a 3D look, Program Manager, File Manager, Control
+Panel and a couple of card and puzzle games.
 
 It runs on **arm64**, including as a bootable ISO for **UTM on Apple silicon
 Macs**, and on **32-bit x86 PCs**.
 
-![RibOS on arm64: the Executive and a Terminal pinging the gateway](docs/desktop-arm64.png)
+![RibOS 3.1: Program Manager with the Main and Accessories groups](docs/desktop.png)
 
-| Programs (Calculator, Reversi, Network, System) | Paint |
-|---|---|
-| ![](docs/programs.png) | ![](docs/paint.png) |
+![Patience, File Manager, Control Panel's colour schemes and Mines](docs/programs.png)
 
 This lives next to the Debian-based RibOS distribution in this repository
 but shares no code with it.
@@ -38,18 +37,22 @@ but shares no code with it.
 * **File system (RibFS)**: files live in memory and are saved to a RibFS
   formatted disk after every change. RibOS only writes to disks that already
   carry the RibFS signature, so it never touches a disk with another OS on it.
-* **Window manager**: tiled windows in two columns, title bar buttons
-  (minimize, zoom, close), menu bars, dialog boxes, an icon area for
-  minimized programs, a mouse pointer and keyboard shortcuts.
-* **Programs**: Executive (programs and files), Notepad, Paint (16 colours,
-  saves `.PIC` files), Calculator, Clock (its icon keeps ticking while
-  minimized), Terminal, Reversi, Network and System.
+* **Window manager**: overlapping windows you move by the title bar and size
+  by the border (shown as an outline while you drag), a control-menu box,
+  minimize and maximize buttons, minimized programs as icons on the desktop,
+  menu bars, dialog boxes, a Task List, Cascade and Tile, colour schemes and
+  desktop patterns.
+* **Programs**: Program Manager (program groups), File Manager, Control Panel
+  (colours, desktop pattern, mouse, date and time, saved in `RIBOS.INI`),
+  Notepad, Paint (16 colours, saves `.PIC` files), Calculator, Clock (its
+  icon keeps ticking while minimized), Terminal, Network, System, and three
+  games: Patience (Klondike rules), Mines and Reversi.
 
 ## The arm64 ISO (UTM on a Mac)
 
 `ribos-arm64.iso` is a UEFI bootable CD image. Get it in one of two ways:
 
-* **Download it**: on GitHub, open **Actions** → **Build RibOS 1.0** → the
+* **Download it**: on GitHub, open **Actions** → **Build RibOS** → the
   latest run, download the **ribos1-arm64** artifact and unzip it.
 * **Build it**: `make iso` (see below). It ends up in
   `build/arm64/ribos-arm64.iso`.
@@ -61,9 +64,9 @@ Then in [UTM](https://mac.getutm.app):
 3. Accept the defaults for memory, CPU cores (RibOS uses one) and storage
    (any size; RibOS uses 2 MB of it), and save the VM.
 4. Start it. RibOS boots to its desktop in a few seconds.
-5. To keep your files between restarts, format the VM's disk once: in the
-   Executive choose **Special** → **Format disk...** (or type `FORMAT` in
-   the Terminal).
+5. To keep your files between restarts, format the VM's disk once: in File
+   Manager choose **Disk** → **Format Disk...** (or type `FORMAT` in the
+   Terminal).
 
 I tested the ISO in QEMU with the hardware UTM gives a VM by default: UEFI
 firmware, a USB keyboard and tablet on an xHCI controller, a virtio-gpu
@@ -126,15 +129,25 @@ The ISO should also boot in VirtualBox, but this hasn't been tested. Use
 
 ## Using RibOS
 
-* Double-click a program or file in the **Executive** (or select it with the
-  arrow keys and press Enter).
-* The three buttons on each title bar **minimize** a window to the icon area,
-  **zoom** it to the whole screen, or **close** it. Double-click an icon at
-  the bottom to bring its window back.
-* Keyboard: **Alt+Tab** switches windows, **Alt+F4** closes one, **F10** or
-  **Alt+letter** opens a menu, **Ctrl+Esc** brings back the Executive,
-  **Ctrl+S** saves in Notepad and Paint.
-* Closing the Executive ends the session and turns the machine off.
+* **Program Manager** keeps programs in groups: Main, Accessories and Games.
+  Double-click an icon to start a program, or a group icon to open the
+  group. Groups can be moved, minimized and maximized inside Program Manager.
+* Drag a window by its **title bar** to move it, or by its **border** to
+  resize it. The arrows on the right of the title bar **minimize** it to an
+  icon on the desktop or **maximize** it to fill the screen. Double-click a
+  desktop icon to bring the window back.
+* The **control-menu box** on the left of a title bar opens a menu with
+  Restore, Minimize, Maximize, Close and Switch To. Double-click it to close
+  the window.
+* **Ctrl+Esc**, or a double-click on the desktop, opens the **Task List**:
+  switch to a program, end it, or cascade or tile the windows.
+* **Control Panel** sets the colour scheme, the desktop pattern, the
+  double-click speed and the mouse buttons. The settings are kept in
+  `RIBOS.INI`.
+* Keyboard: **Alt+Tab** switches windows, **Alt+F4** closes one,
+  **Alt+Space** opens the control menu, **F10** or **Alt+letter** opens a
+  menu, **Ctrl+S** saves in Notepad and Paint, **F2** starts a new game.
+* Closing Program Manager ends the session and turns the machine off.
 
 Terminal commands (type `HELP`): `DIR`, `TYPE`, `COPY`, `REN`, `DEL`,
 `ECHO text > file`, `START program`, `MEM`, `DEVICES`, `DISKS`, `FORMAT`,
@@ -143,7 +156,7 @@ Terminal commands (type `HELP`): `DIR`, `TYPE`, `COPY`, `REN`, `DEL`,
 
 The disk that `make run` creates (`build/<arch>/disk.img`) comes formatted
 for RibFS, so anything you save is still there next time. To use another
-disk, format it from the Executive (**Special** → **Format disk...**) or with
+disk, format it in File Manager (**Disk** → **Format Disk...**) or with
 `FORMAT` in the Terminal. Formatting erases the disk.
 
 ## Testing
@@ -176,9 +189,13 @@ drivers/virt/    arm64 virt machine: pci, xhci (USB keyboard/mouse/tablet),
 drivers/pc/      x86 PC: pci, bga, ps2kbd, ps2mouse, ata, e1000, rtl8139, cmos
 net/             Ethernet/ARP/IPv4/ICMP/UDP (net.c), dhcp.c, dns.c
 fs/              RibFS
-gui/             gfx.c (drawing, mouse pointer), wm.c (window manager), ui.c
-                 (buttons, scrollbars), icons.c, splash.c, font8x16.c
-apps/            the programs; registry.c lists them
+gui/             gfx.c (drawing, mouse pointer, drag outline), wm.c (window
+                 manager, menus, dialogs, Task List), ui.c (3D buttons, scroll
+                 bars, lists, check boxes), theme.c (colour schemes, patterns,
+                 RIBOS.INI), icons.c, splash.c, font8x16.c
+apps/            the programs (progman, filemgr, control, notepad, paint, calc,
+                 clock, terminal, netapp, sysinfo, patience, mines, reversi);
+                 registry.c lists them
 tools/           qemu-test.py, mkdisk.py, psf2c.py (font converter)
 ```
 

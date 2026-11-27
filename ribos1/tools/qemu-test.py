@@ -13,7 +13,8 @@ VM: USB keyboard/tablet on xHCI, virtio-gpu, virtio-net/blk on PCI).
 
 Script lines:  wait <seconds> | desktop (wait until RibOS shows its desktop)
                | keys <text> | key <qemu-key> | move <x> <y>
-               | click [x y] | dblclick [x y] | drag x1 y1 x2 y2 | shot <name>
+               | click [x y] | dblclick [x y] | rclick x y | drag x1 y1 x2 y2
+               | press x y | release (hold the left button for several moves) | shot <name>
 """
 import argparse
 import glob
@@ -164,11 +165,11 @@ class Qemu:
         self.mx, self.my = x, y
         time.sleep(0.05)
 
-    def button(self, down):
+    def button(self, down, which="left"):
         if self.arch == "arm64":
-            self.input_events([{"type": "btn", "data": {"down": down, "button": "left"}}])
+            self.input_events([{"type": "btn", "data": {"down": down, "button": which}}])
         else:
-            self.cmd("mouse_button %d" % (1 if down else 0))
+            self.cmd("mouse_button %d" % ((1 if which == "left" else 2) if down else 0))
 
     def home(self):
         for _ in range(8):
@@ -249,11 +250,11 @@ class Qemu:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
-# Boot, open the Terminal from the Executive and use the network.
+# Boot, open the Terminal from Program Manager's Main group and use the network.
 DEFAULT_SCRIPT = """
 desktop
 shot 01-desktop
-dblclick 510 92
+dblclick 279 119
 wait 1
 keys ipconfig
 key ret
@@ -285,6 +286,19 @@ def run_script(q, script):
             q.click(*coords, double=(op == "dblclick"))
         elif op == "drag":
             q.drag(*map(int, arg.split()))
+        elif op == "press":
+            q.move(*map(int, arg.split()))
+            q.button(True)
+            time.sleep(0.05)
+        elif op == "release":
+            q.button(False)
+            time.sleep(0.2)
+        elif op == "rclick":
+            q.move(*map(int, arg.split()))
+            q.button(True, "right")
+            time.sleep(0.05)
+            q.button(False, "right")
+            time.sleep(0.2)
         elif op == "shot":
             q.shot(arg)
         else:

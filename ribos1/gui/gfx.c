@@ -1,4 +1,4 @@
-/* RibOS 1.0 - framebuffer graphics.
+/* RibOS - framebuffer graphics.
  *
  * Everything is drawn into a 32-bit back buffer, then copied to the real
  * framebuffer (converting to 24/16-bit if needed). The mouse pointer is
@@ -64,6 +64,30 @@ static inline void fb_put(int x, int y, uint32_t c)
     }
 }
 
+/* ---- the drag outline (on the screen only, like the pointer) --------------- */
+static struct { bool on; int x, y, w, h, t; } ol;
+
+static void outline_band(int bx, int by, int bw, int bh, int rx, int ry, int rw, int rh)
+{
+    int x0 = MAX(MAX(bx, rx), 0), y0 = MAX(MAX(by, ry), 0);
+    int x1 = MIN(MIN(bx + bw, rx + rw), scr_w), y1 = MIN(MIN(by + bh, ry + rh), scr_h);
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++)
+            if (!((x + y) & 1))
+                fb_put(x, y, bb[y * scr_w + x] ^ 0xFFFFFF);
+}
+
+/* draw the parts of the outline that lie inside the given rectangle */
+static void outline_paint(int rx, int ry, int rw, int rh)
+{
+    if (!ol.on)
+        return;
+    outline_band(ol.x, ol.y, ol.w, ol.t, rx, ry, rw, rh);
+    outline_band(ol.x, ol.y + ol.h - ol.t, ol.w, ol.t, rx, ry, rw, rh);
+    outline_band(ol.x, ol.y + ol.t, ol.t, ol.h - 2 * ol.t, rx, ry, rw, rh);
+    outline_band(ol.x + ol.w - ol.t, ol.y + ol.t, ol.t, ol.h - 2 * ol.t, rx, ry, rw, rh);
+}
+
 void gfx_present_rect(int x, int y, int w, int h)
 {
     if (x < 0) { w += x; x = 0; }
@@ -81,6 +105,7 @@ void gfx_present_rect(int x, int y, int w, int h)
                 fb_put(x + i, row, src[i]);
         }
     }
+    outline_paint(x, y, w, h);
     display_flush(x, y, w, h);
 }
 
@@ -88,6 +113,7 @@ void gfx_present(void)
 {
     if (fb_bpp == 32 && !swap_rb && fb_pitch == (uint32_t)scr_w * 4) {
         memcpy(fb, bb, scr_w * scr_h * 4);
+        outline_paint(0, 0, scr_w, scr_h);
         display_flush(0, 0, scr_w, scr_h);
     } else {
         gfx_present_rect(0, 0, scr_w, scr_h);
@@ -294,7 +320,7 @@ void gfx_blit(int x, int y, int w, int h, const uint32_t *src, int stride)
 
 /* ---- mouse pointer --------------------------------------------------------------- */
 
-#define CUR_W 12
+#define CUR_W 16
 #define CUR_H 19
 static const char *const arrow[CUR_H] = {
     "X           ",
@@ -338,25 +364,76 @@ static const char *const hourglass[CUR_H] = {
     "            ",
     "            ",
 };
+/* resize pointers: 16x16 with the hot spot in the middle */
+static const char *const size_h[CUR_H] = {
+    "                ", "                ", "                ", "                ",
+    "    X      X    ", "   XX      XX   ", "  X.XXXXXXXX.X  ", " X............X ",
+    "  X.XXXXXXXX.X  ", "   XX      XX   ", "    X      X    ", "                ",
+    "                ", "                ", "                ", "                ",
+    "                ", "                ", "                ",
+};
+static const char *const size_v[CUR_H] = {
+    "       X        ", "      X.X       ", "     X...X      ", "    XXX.XXX     ",
+    "      X.X       ", "      X.X       ", "      X.X       ", "      X.X       ",
+    "      X.X       ", "      X.X       ", "      X.X       ", "    XXX.XXX     ",
+    "     X...X      ", "      X.X       ", "       X        ", "                ",
+    "                ", "                ", "                ",
+};
+static const char *const size_d1[CUR_H] = {     /* top-left to bottom-right */
+    " XXXXX          ", " X...X          ", " X..X           ", " X.X.X          ",
+    " XX X.X         ", "     X.X        ", "      X.X       ", "       X.X      ",
+    "        X.X XX  ", "         X.X.X  ", "          X..X  ", "         X...X  ",
+    "         XXXXX  ", "                ", "                ", "                ",
+    "                ", "                ", "                ",
+};
+static const char *const size_d2[CUR_H] = {     /* top-right to bottom-left */
+    "         XXXXX  ", "         X...X  ", "          X..X  ", "         X.X.X  ",
+    "        X.X XX  ", "       X.X      ", "      X.X       ", "     X.X        ",
+    " XX X.X         ", " X.X.X          ", " X..X           ", " X...X          ",
+    " XXXXX          ", "                ", "                ", "                ",
+    "                ", "                ", "                ",
+};
 static int cur_x = -100, cur_y = -100;
 static bool busy;
+static int shape_id;
+
+static const char *const *current_shape(int *hx, int *hy)
+{
+    *hx = *hy = 0;
+    if (busy)
+        return hourglass;
+    switch (shape_id) {
+    case CURSOR_SIZE_H:  *hx = 7; *hy = 7; return size_h;
+    case CURSOR_SIZE_V:  *hx = 7; *hy = 7; return size_v;
+    case CURSOR_SIZE_D1: *hx = 7; *hy = 6; return size_d1;
+    case CURSOR_SIZE_D2: *hx = 7; *hy = 6; return size_d2;
+    default:             return arrow;
+    }
+}
 
 static void cursor_draw(void)
 {
-    const char *const *shape = busy ? hourglass : arrow;
+    int hx, hy;
+    const char *const *shape = current_shape(&hx, &hy);
+    int ox = cur_x - hx, oy = cur_y - hy;
     for (int j = 0; j < CUR_H; j++) {
-        int y = cur_y + j;
+        int y = oy + j;
         if (y < 0 || y >= scr_h)
             continue;
-        for (int i = 0; i < CUR_W; i++) {
-            int x = cur_x + i;
+        for (int i = 0; i < CUR_W && shape[j][i]; i++) {
+            int x = ox + i;
             char c = shape[j][i];
             if (x < 0 || x >= scr_w || c == ' ')
                 continue;
             fb_put(x, y, c == 'X' ? COL_BLACK : COL_WHITE);
         }
     }
-    display_flush(cur_x, cur_y, CUR_W, CUR_H);
+    display_flush(ox, oy, CUR_W, CUR_H);
+}
+
+static void cursor_erase(void)
+{
+    gfx_present_rect(cur_x - 8, cur_y - 8, CUR_W + 8, CUR_H + 8);
 }
 
 void gfx_cursor_show(void) { cursor_draw(); }
@@ -365,10 +442,18 @@ void gfx_cursor_move(int x, int y)
 {
     if (x == cur_x && y == cur_y)
         return;
-    int ox = cur_x, oy = cur_y;
+    cursor_erase();
     cur_x = x;
     cur_y = y;
-    gfx_present_rect(ox, oy, CUR_W, CUR_H);
+    cursor_draw();
+}
+
+void gfx_cursor_shape(int shape)
+{
+    if (shape == shape_id)
+        return;
+    cursor_erase();
+    shape_id = shape;
     cursor_draw();
 }
 
@@ -376,8 +461,38 @@ void gfx_cursor_set_busy(bool b)
 {
     if (busy == b)
         return;
+    cursor_erase();
     busy = b;
-    gfx_present_rect(cur_x, cur_y, CUR_W, CUR_H);
+    cursor_draw();
+}
+
+static void outline_restore(void)
+{
+    if (!ol.on)
+        return;
+    ol.on = false;
+    gfx_present_rect(ol.x, ol.y, ol.w, ol.t);
+    gfx_present_rect(ol.x, ol.y + ol.h - ol.t, ol.w, ol.t);
+    gfx_present_rect(ol.x, ol.y, ol.t, ol.h);
+    gfx_present_rect(ol.x + ol.w - ol.t, ol.y, ol.t, ol.h);
+}
+
+void gfx_outline_show(int x, int y, int w, int h, int t)
+{
+    if (ol.on && ol.x == x && ol.y == y && ol.w == w && ol.h == h)
+        return;
+    outline_restore();
+    ol = (typeof(ol)){ true, x, y, w, h, t };
+    gfx_present_rect(x, y, w, t);
+    gfx_present_rect(x, y + h - t, w, t);
+    gfx_present_rect(x, y, t, h);
+    gfx_present_rect(x + w - t, y, t, h);
+    cursor_draw();
+}
+
+void gfx_outline_hide(void)
+{
+    outline_restore();
     cursor_draw();
 }
 

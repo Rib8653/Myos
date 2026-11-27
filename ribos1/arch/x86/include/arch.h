@@ -1,4 +1,4 @@
-/* RibOS 1.0 - 32-bit x86 (PC) specifics. */
+/* RibOS - 32-bit x86 (PC) specifics. */
 #pragma once
 #include <stdint.h>
 

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - a minimal DNS stub resolver (A records over UDP). */
+/* RibOS - a minimal DNS stub resolver (A records over UDP). */
 #include "net.h"
 
 #define DNS_PORT_LOCAL 53053

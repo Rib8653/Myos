@@ -1,4 +1,4 @@
-/* RibOS 1.0 - virtio GPU (2D): the display UTM gives virtual machines.
+/* RibOS - virtio GPU (2D): the display UTM gives virtual machines.
  * We draw into a framebuffer in RAM and, after each change, ask the device
  * to copy the changed rectangle to its resource and show it. */
 #include "virt.h"

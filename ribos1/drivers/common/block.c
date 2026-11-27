@@ -1,4 +1,4 @@
-/* RibOS 1.0 - registry of block devices (disks). */
+/* RibOS - registry of block devices (disks). */
 #include "drivers.h"
 
 #define MAX_BLOCK 8

@@ -1,4 +1,4 @@
-/* RibOS 1.0 - calendar helpers shared by the clock drivers. */
+/* RibOS - calendar helpers shared by the clock drivers. */
 #include "drivers.h"
 
 const char *const rtc_day_names[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };

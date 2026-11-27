@@ -1,4 +1,4 @@
-/* RibOS 1.0 - starting from UEFI firmware.
+/* RibOS - starting from UEFI firmware.
  *
  * efi_entry (boot.S) relocates the kernel and calls efi_main(). We collect
  * what we need while the firmware's services still work: a linear

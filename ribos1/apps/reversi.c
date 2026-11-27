@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Reversi: you (black) against the computer (white). */
+/* RibOS - Reversi: you (black) against the computer (white). */
 #include "apps.h"
 
 enum { EMPTY, BLACK, WHITE };
@@ -255,5 +255,6 @@ window_t *reversi_launch(const char *arg)
     w->on_tick = tick;
     w->on_command = command;
     w->on_destroy = destroy;
+    wm_set_client_size(w, 400, 460);
     return w;
 }

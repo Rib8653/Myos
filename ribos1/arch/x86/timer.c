@@ -1,4 +1,4 @@
-/* RibOS 1.0 - 8253/8254 programmable interval timer. */
+/* RibOS - 8253/8254 programmable interval timer. */
 #include "x86.h"
 
 static volatile uint32_t ticks_ms;

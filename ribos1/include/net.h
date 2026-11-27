@@ -1,4 +1,4 @@
-/* RibOS 1.0 - network stack: Ethernet, ARP, IPv4, ICMP, UDP, DHCP, DNS. */
+/* RibOS - network stack: Ethernet, ARP, IPv4, ICMP, UDP, DHCP, DNS. */
 #pragma once
 #include "kernel.h"
 

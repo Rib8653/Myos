@@ -1,4 +1,4 @@
-/* RibOS 1.0 - 64-bit integer division helpers that GCC calls on 32-bit x86
+/* RibOS - 64-bit integer division helpers that GCC calls on 32-bit x86
  * (normally provided by libgcc, which we do not link). */
 #include <stdint.h>
 

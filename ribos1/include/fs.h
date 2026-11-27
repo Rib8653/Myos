@@ -1,4 +1,4 @@
-/* RibOS 1.0 - the file system: files live in RAM and, when a RibFS
+/* RibOS - the file system: files live in RAM and, when a RibFS
  * formatted disk is attached, are saved to it after every change. */
 #pragma once
 #include "kernel.h"

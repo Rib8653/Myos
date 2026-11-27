@@ -1,4 +1,4 @@
-/* RibOS 1.0 - COM1 serial port, used as the kernel log. */
+/* RibOS - COM1 serial port, used as the kernel log. */
 #include "pc.h"
 
 #define COM1 0x3F8

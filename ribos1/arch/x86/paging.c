@@ -1,4 +1,4 @@
-/* RibOS 1.0 - paging and FPU setup.
+/* RibOS - paging and FPU setup.
  *
  * Every address is identity mapped (virtual == physical) so drivers can hand
  * buffer addresses straight to DMA hardware. The first 4 MiB use 4 KiB pages

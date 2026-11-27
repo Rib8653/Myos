@@ -1,4 +1,4 @@
-/* RibOS 1.0 - IDT, CPU exceptions and the 8259 PIC. */
+/* RibOS - IDT, CPU exceptions and the 8259 PIC. */
 #include "x86.h"
 
 struct idt_entry {

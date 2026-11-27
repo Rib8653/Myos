@@ -1,4 +1,4 @@
-/* RibOS 1.0 - USB: an xHCI (USB 3) host controller driver with support for
+/* RibOS - USB: an xHCI (USB 3) host controller driver with support for
  * USB keyboards, mice and tablets (HID class). This is how UTM and many other
  * virtual machines attach their keyboard and pointer.
  *
@@ -370,8 +370,8 @@ static void pointer_report(usb_dev_t *d, const uint8_t *r, int len)
     } else {
         int32_t rx = d->x.max - d->x.min, ry = d->y.max - d->y.min;
         p.absolute = true;
-        p.x = rx > 0 ? CLAMP((int)((int64_t)(x - d->x.min) * 65535 / rx), 0, 65535) : 0;
-        p.y = ry > 0 ? CLAMP((int)((int64_t)(y - d->y.min) * 65535 / ry), 0, 65535) : 0;
+        p.x = rx > 0 ? CLAMP((int)(((int64_t)(x - d->x.min) * 65535 + rx / 2) / rx), 0, 65535) : 0;
+        p.y = ry > 0 ? CLAMP((int)(((int64_t)(y - d->y.min) * 65535 + ry / 2) / ry), 0, 65535) : 0;
     }
     mouse_push(&p);
 }

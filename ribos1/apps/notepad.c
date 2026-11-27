@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Notepad: a plain text editor. */
+/* RibOS - Notepad: a plain text editor. */
 #include "apps.h"
 #include "fs.h"
 
@@ -217,7 +217,7 @@ static bool save_as(window_t *w, const char *name)
     strlcpy(n->filename, norm, sizeof n->filename);
     n->modified = false;
     update_title(w);
-    executive_refresh();
+    files_changed();
     return true;
 }
 
@@ -351,6 +351,7 @@ window_t *notepad_launch(const char *arg)
     w->on_command = command;
     w->on_close = on_close;
     w->on_destroy = destroy;
+    wm_set_client_size(w, 560, 360);
     if (arg && arg[0]) {
         if (fs_find(arg)) {
             open_file(w, arg);

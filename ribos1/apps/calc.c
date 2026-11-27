@@ -1,4 +1,4 @@
-/* RibOS 1.0 - Calculator. */
+/* RibOS - Calculator. */
 #include "apps.h"
 
 typedef struct {
@@ -166,6 +166,7 @@ static void layout(window_t *w, int *gx, int *gy, int *bw, int *bh)
 static void paint(window_t *w)
 {
     calc_t *c = w->data;
+    gfx_fill(0, 0, w->cw, w->ch, theme.face);
     int gx, gy, bw, bh;
     layout(w, &gx, &gy, &bw, &bh);
     int dw = bw * 4 + 18;
@@ -234,10 +235,14 @@ window_t *calc_launch(const char *arg)
     c->fresh = true;
     c->pressed = -1;
     w->data = c;
-    w->bg = COL_LIGHTGRAY;
+    w->bg = theme.face;
+    w->resizable = false;
+    w->no_maximize = true;
     w->on_paint = paint;
     w->on_mouse = mouse;
     w->on_key = key;
     w->on_destroy = destroy;
+    wm_set_client_size(w, 280, 330);
+    wm_move(w, scr_w - 330, 60);
     return w;
 }

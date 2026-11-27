@@ -1,4 +1,4 @@
-/* RibOS 1.0 - QEMU "ramfb" display.
+/* RibOS - QEMU "ramfb" display.
  * The framebuffer is ordinary RAM: we tell QEMU where it is by writing a
  * small configuration record to the "etc/ramfb" item of the fw_cfg device,
  * using fw_cfg's DMA interface. All fw_cfg fields are big-endian. */

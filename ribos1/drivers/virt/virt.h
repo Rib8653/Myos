@@ -1,4 +1,4 @@
-/* RibOS 1.0 - drivers for arm64 "virt" machines (QEMU, UTM). */
+/* RibOS - drivers for arm64 "virt" machines (QEMU, UTM). */
 #pragma once
 #include "arm64.h"
 #include "drivers.h"

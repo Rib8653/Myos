@@ -1,4 +1,4 @@
-/* RibOS 1.0 - arm64 start-up: MMU, device tree, interrupt controller, then
+/* RibOS - arm64 start-up: MMU, device tree, interrupt controller, then
  * the architecture independent kmain(). */
 #include "arm64.h"
 #include "drivers.h"
