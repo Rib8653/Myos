@@ -31,6 +31,12 @@ freely licensed [Fluent icon theme](https://github.com/vinceliuice/Fluent-icon-t
 RibOS mimics a familiar layout and behaviour only: it contains no Microsoft
 logos, fonts, wallpapers or icons.
 
+**New: RibOS 1.0, built from scratch.** The [`ribos1/`](ribos1/README.md)
+folder holds a separate, much smaller operating system written from the
+ground up: its own kernel, drivers, network stack and tiled windowing
+system, in the spirit of the first Windows. It runs on arm64 (QEMU/UTM
+`virt` machines) and x86 PCs. See [ribos1/README.md](ribos1/README.md).
+
 ---
 
 ## Building

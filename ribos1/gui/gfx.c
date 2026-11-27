@@ -1,0 +1,403 @@
+/* RibOS 1.0 - framebuffer graphics.
+ *
+ * Everything is drawn into a 32-bit back buffer, then copied to the real
+ * framebuffer (converting to 24/16-bit if needed). The mouse pointer is
+ * painted directly on the framebuffer and erased by re-copying the back
+ * buffer underneath it, so moving the mouse never forces a redraw. */
+#include "gui.h"
+
+extern const uint8_t font8x16[256][16];
+
+const uint32_t ega_palette[16] = {
+    COL_BLACK, COL_BLUE, COL_GREEN, COL_CYAN, COL_RED, COL_MAGENTA, COL_BROWN, COL_LIGHTGRAY,
+    COL_DARKGRAY, COL_LIGHTBLUE, COL_LIGHTGREEN, COL_LIGHTCYAN, COL_LIGHTRED, COL_PINK, COL_YELLOW, COL_WHITE,
+};
+
+int scr_w, scr_h;
+static uint32_t *bb;                 /* back buffer */
+static uint8_t *fb;                  /* hardware framebuffer */
+static uint32_t fb_pitch, fb_bpp;
+static const char *driver = "none";
+static bool ready;
+
+static int vx, vy;                   /* view origin */
+static int clip_x0, clip_y0, clip_x1, clip_y1;
+
+bool gfx_ready(void) { return ready; }
+const char *gfx_driver_name(void) { return driver; }
+
+bool gfx_init(void)
+{
+    int want_w = boot_info.safe_mode ? 640 : 800, want_h = boot_info.safe_mode ? 480 : 600;
+    fb_info_t info;
+    memset(&info, 0, sizeof info);
+    if (!display_init(&info, want_w, want_h))
+        return false;
+    fb = (uint8_t *)info.addr;
+    scr_w = info.width;
+    scr_h = info.height;
+    fb_pitch = info.pitch;
+    fb_bpp = info.bpp;
+    driver = info.driver;
+    bb = kmalloc(scr_w * scr_h * 4);
+    if (!bb)
+        return false;
+    memset32(bb, COL_BLACK, scr_w * scr_h);
+    gfx_reset_view();
+    ready = true;
+    kprintf("gfx: %dx%d %ubpp, %s\n", scr_w, scr_h, (unsigned)fb_bpp, driver);
+    return true;
+}
+
+/* ---- presenting ------------------------------------------------------------ */
+
+static inline void fb_put(int x, int y, uint32_t c)
+{
+    uint8_t *p = fb + y * fb_pitch;
+    switch (fb_bpp) {
+    case 32: ((uint32_t *)p)[x] = c; break;
+    case 24: p += x * 3; p[0] = c; p[1] = c >> 8; p[2] = c >> 16; break;
+    case 16: ((uint16_t *)p)[x] = ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F); break;
+    case 15: ((uint16_t *)p)[x] = ((c >> 9) & 0x7C00) | ((c >> 6) & 0x03E0) | ((c >> 3) & 0x1F); break;
+    }
+}
+
+void gfx_present_rect(int x, int y, int w, int h)
+{
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > scr_w) w = scr_w - x;
+    if (y + h > scr_h) h = scr_h - y;
+    if (w <= 0 || h <= 0)
+        return;
+    for (int row = y; row < y + h; row++) {
+        uint32_t *src = bb + row * scr_w + x;
+        if (fb_bpp == 32) {
+            memcpy(fb + row * fb_pitch + x * 4, src, w * 4);
+        } else {
+            for (int i = 0; i < w; i++)
+                fb_put(x + i, row, src[i]);
+        }
+    }
+}
+
+void gfx_present(void)
+{
+    if (fb_bpp == 32 && fb_pitch == (uint32_t)scr_w * 4)
+        memcpy(fb, bb, scr_w * scr_h * 4);
+    else
+        gfx_present_rect(0, 0, scr_w, scr_h);
+    gfx_cursor_show();
+}
+
+/* ---- view / clipping --------------------------------------------------------- */
+
+void gfx_set_view(int x, int y, int w, int h)
+{
+    vx = x;
+    vy = y;
+    clip_x0 = MAX(x, 0);
+    clip_y0 = MAX(y, 0);
+    clip_x1 = MIN(x + w, scr_w);
+    clip_y1 = MIN(y + h, scr_h);
+}
+
+void gfx_reset_view(void) { gfx_set_view(0, 0, scr_w, scr_h); }
+
+/* ---- primitives ---------------------------------------------------------------- */
+
+void gfx_pixel(int x, int y, uint32_t c)
+{
+    x += vx;
+    y += vy;
+    if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1)
+        bb[y * scr_w + x] = c;
+}
+
+uint32_t gfx_get_pixel(int x, int y)
+{
+    x += vx;
+    y += vy;
+    if (x >= 0 && x < scr_w && y >= 0 && y < scr_h)
+        return bb[y * scr_w + x];
+    return 0;
+}
+
+void gfx_fill(int x, int y, int w, int h, uint32_t c)
+{
+    int x0 = MAX(x + vx, clip_x0), y0 = MAX(y + vy, clip_y0);
+    int x1 = MIN(x + vx + w, clip_x1), y1 = MIN(y + vy + h, clip_y1);
+    for (int row = y0; row < y1; row++)
+        if (x1 > x0)
+            memset32(bb + row * scr_w + x0, c, x1 - x0);
+}
+
+void gfx_hline(int x, int y, int w, uint32_t c) { gfx_fill(x, y, w, 1, c); }
+void gfx_vline(int x, int y, int h, uint32_t c) { gfx_fill(x, y, 1, h, c); }
+
+void gfx_rect(int x, int y, int w, int h, uint32_t c)
+{
+    gfx_hline(x, y, w, c);
+    gfx_hline(x, y + h - 1, w, c);
+    gfx_vline(x, y, h, c);
+    gfx_vline(x + w - 1, y, h, c);
+}
+
+void gfx_line(int x0, int y0, int x1, int y1, uint32_t c)
+{
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+    int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        gfx_pixel(x0, y0, c);
+        if (x0 == x1 && y0 == y1)
+            break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void gfx_thick_line(int x0, int y0, int x1, int y1, int t, uint32_t c)
+{
+    if (t <= 1) {
+        gfx_line(x0, y0, x1, y1, c);
+        return;
+    }
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+    int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy, r = t / 2;
+    for (;;) {
+        gfx_fill_circle(x0, y0, r, c);
+        if (x0 == x1 && y0 == y1)
+            break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void gfx_circle(int cx, int cy, int r, uint32_t c)
+{
+    int x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+        gfx_pixel(cx + x, cy + y, c); gfx_pixel(cx - x, cy + y, c);
+        gfx_pixel(cx + x, cy - y, c); gfx_pixel(cx - x, cy - y, c);
+        gfx_pixel(cx + y, cy + x, c); gfx_pixel(cx - y, cy + x, c);
+        gfx_pixel(cx + y, cy - x, c); gfx_pixel(cx - y, cy - x, c);
+        y++;
+        if (err < 0)
+            err += 2 * y + 1;
+        else {
+            x--;
+            err += 2 * (y - x) + 1;
+        }
+    }
+}
+
+void gfx_fill_circle(int cx, int cy, int r, uint32_t c)
+{
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = 0;
+        while ((dx + 1) * (dx + 1) + dy * dy <= r * r + r)
+            dx++;
+        gfx_hline(cx - dx, cy + dy, 2 * dx + 1, c);
+    }
+}
+
+void gfx_dither(int x, int y, int w, int h, uint32_t a, uint32_t b)
+{
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++)
+            gfx_pixel(x + i, y + j, ((x + i + y + j) & 1) ? b : a);
+}
+
+void gfx_invert(int x, int y, int w, int h)
+{
+    int x0 = MAX(x + vx, clip_x0), y0 = MAX(y + vy, clip_y0);
+    int x1 = MIN(x + vx + w, clip_x1), y1 = MIN(y + vy + h, clip_y1);
+    for (int row = y0; row < y1; row++)
+        for (int col = x0; col < x1; col++)
+            bb[row * scr_w + col] ^= 0xFFFFFF;
+}
+
+void gfx_round_rect(int x, int y, int w, int h, uint32_t border, uint32_t fill)
+{
+    gfx_fill(x + 1, y + 1, w - 2, h - 2, fill);
+    gfx_hline(x + 2, y, w - 4, border);
+    gfx_hline(x + 2, y + h - 1, w - 4, border);
+    gfx_vline(x, y + 2, h - 4, border);
+    gfx_vline(x + w - 1, y + 2, h - 4, border);
+    gfx_pixel(x + 1, y + 1, border);
+    gfx_pixel(x + w - 2, y + 1, border);
+    gfx_pixel(x + 1, y + h - 2, border);
+    gfx_pixel(x + w - 2, y + h - 2, border);
+}
+
+void gfx_char(int x, int y, unsigned char ch, uint32_t fg, uint32_t bg)
+{
+    const uint8_t *g = font8x16[ch];
+    int ax = x + vx, ay = y + vy;
+    if (ax >= clip_x1 || ay >= clip_y1 || ax + FONT_W <= clip_x0 || ay + FONT_H <= clip_y0)
+        return;
+    for (int row = 0; row < FONT_H; row++) {
+        uint8_t bits = g[row];
+        for (int col = 0; col < FONT_W; col++) {
+            if (bits & (0x80 >> col))
+                gfx_pixel(x + col, y + row, fg);
+            else if (bg != COL_NONE)
+                gfx_pixel(x + col, y + row, bg);
+        }
+    }
+}
+
+int gfx_text_n(int x, int y, const char *s, int n, uint32_t fg, uint32_t bg)
+{
+    int i = 0;
+    for (; i < n && s[i]; i++)
+        gfx_char(x + i * FONT_W, y, (unsigned char)s[i], fg, bg);
+    return i * FONT_W;
+}
+
+int gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg) { return gfx_text_n(x, y, s, 0x7FFFFFFF, fg, bg); }
+int gfx_text_width(const char *s) { return (int)strlen(s) * FONT_W; }
+
+void gfx_text_center(int x, int y, int w, const char *s, uint32_t fg, uint32_t bg)
+{
+    int max = w / FONT_W, len = (int)strlen(s);
+    if (len > max)
+        len = max;
+    gfx_text_n(x + (w - len * FONT_W) / 2, y, s, len, fg, bg);
+}
+
+void gfx_text_bold(int x, int y, const char *s, uint32_t fg)
+{
+    gfx_text(x, y, s, fg, COL_NONE);
+    gfx_text(x + 1, y, s, fg, COL_NONE);
+}
+
+void gfx_blit(int x, int y, int w, int h, const uint32_t *src, int stride)
+{
+    int ax = x + vx, ay = y + vy;
+    int x0 = MAX(ax, clip_x0), y0 = MAX(ay, clip_y0);
+    int x1 = MIN(ax + w, clip_x1), y1 = MIN(ay + h, clip_y1);
+    if (x1 <= x0)
+        return;
+    for (int row = y0; row < y1; row++)
+        memcpy(bb + row * scr_w + x0, src + (row - ay) * stride + (x0 - ax), (x1 - x0) * 4);
+}
+
+/* ---- mouse pointer --------------------------------------------------------------- */
+
+#define CUR_W 12
+#define CUR_H 19
+static const char *const arrow[CUR_H] = {
+    "X           ",
+    "XX          ",
+    "X.X         ",
+    "X..X        ",
+    "X...X       ",
+    "X....X      ",
+    "X.....X     ",
+    "X......X    ",
+    "X.......X   ",
+    "X........X  ",
+    "X.........X ",
+    "X......XXXXX",
+    "X...X..X    ",
+    "X..XX..X    ",
+    "X.X  X..X   ",
+    "XX   X..X   ",
+    "X     X..X  ",
+    "      X..X  ",
+    "       XX   ",
+};
+static const char *const hourglass[CUR_H] = {
+    "XXXXXXXXXXX ",
+    "X.........X ",
+    " X.......X  ",
+    " X.XXXXX.X  ",
+    "  X.XXX.X   ",
+    "   X.X.X    ",
+    "    X.X     ",
+    "    X.X     ",
+    "   X...X    ",
+    "  X..X..X   ",
+    " X...X...X  ",
+    " X..XXX..X  ",
+    "X.XXXXXXX.X ",
+    "XXXXXXXXXXX ",
+    "            ",
+    "            ",
+    "            ",
+    "            ",
+    "            ",
+};
+static int cur_x = -100, cur_y = -100;
+static bool busy;
+
+static void cursor_draw(void)
+{
+    const char *const *shape = busy ? hourglass : arrow;
+    for (int j = 0; j < CUR_H; j++) {
+        int y = cur_y + j;
+        if (y < 0 || y >= scr_h)
+            continue;
+        for (int i = 0; i < CUR_W; i++) {
+            int x = cur_x + i;
+            char c = shape[j][i];
+            if (x < 0 || x >= scr_w || c == ' ')
+                continue;
+            fb_put(x, y, c == 'X' ? COL_BLACK : COL_WHITE);
+        }
+    }
+}
+
+void gfx_cursor_show(void) { cursor_draw(); }
+
+void gfx_cursor_move(int x, int y)
+{
+    if (x == cur_x && y == cur_y)
+        return;
+    int ox = cur_x, oy = cur_y;
+    cur_x = x;
+    cur_y = y;
+    gfx_present_rect(ox, oy, CUR_W, CUR_H);
+    cursor_draw();
+}
+
+void gfx_cursor_set_busy(bool b)
+{
+    if (busy == b)
+        return;
+    busy = b;
+    gfx_present_rect(cur_x, cur_y, CUR_W, CUR_H);
+    cursor_draw();
+}
+
+/* ---- fatal error screen ------------------------------------------------------------ */
+
+void gfx_panic_screen(const char *msg)
+{
+    gfx_reset_view();
+    gfx_fill(0, 0, scr_w, scr_h, COL_BLACK);
+    int w = MIN(scr_w - 40, 600), h = 300;
+    int x = (scr_w - w) / 2, y = (scr_h - h) / 2;
+    gfx_fill(x, y, w, h, COL_RED);
+    gfx_rect(x + 4, y + 4, w - 8, h - 8, COL_WHITE);
+    gfx_rect(x + 6, y + 6, w - 12, h - 12, COL_WHITE);
+    gfx_text_center(x, y + 20, w, " RibOS " RIBOS_VERSION " - fatal system error ", COL_RED, COL_WHITE);
+    int ty = y + 56;
+    const char *p = msg;
+    while (*p && ty < y + h - 50) {
+        const char *nl = strchr(p, '\n');
+        int n = nl ? nl - p : (int)strlen(p);
+        gfx_text_n(x + 24, ty, p, MIN(n, (w - 48) / FONT_W), COL_WHITE, COL_NONE);
+        ty += FONT_H + 2;
+        p += n + (nl ? 1 : 0);
+    }
+    gfx_text_center(x, y + h - 36, w, "The system has been halted. Restart your computer.", COL_YELLOW, COL_NONE);
+    busy = false;
+    cur_x = cur_y = -100;
+    gfx_present();
+}

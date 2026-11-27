@@ -1,0 +1,110 @@
+# RibOS 1.0 - a small graphical operating system written from scratch.
+#
+#   make                 build for arm64 (default): build/arm64/ribos.img
+#   make run             boot it in QEMU's "virt" machine (ramfb display,
+#                        virtio keyboard/tablet/network/disk)
+#   make ARCH=x86        build for 32-bit PCs: build/x86/kernel.elf
+#   make ARCH=x86 iso    bootable CD/USB image with GRUB
+#   make ARCH=x86 run    boot it in QEMU (PC with e1000 network card)
+#   make test            headless boot test, screenshots in build/<arch>/test/
+#   make clean
+#
+# Extra QEMU options go in QEMU_EXTRA, e.g. on an Apple silicon Mac:
+#   make run QEMU_EXTRA="-accel hvf -cpu host"
+# On macOS use Homebrew's cross compiler: make CROSS=aarch64-elf-
+
+ARCH ?= arm64
+OUT  := build/$(ARCH)
+
+COMMON_DIRS := kernel lib net gui apps fs drivers/common
+CFLAGS_COMMON := -std=gnu11 -O2 -g -ffreestanding -fno-pie -fno-pic -fno-stack-protector \
+                 -fno-omit-frame-pointer -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns \
+                 -U_FORTIFY_SOURCE -Wall -Wextra -Wno-unused-parameter -Iinclude -MMD -MP
+
+ifeq ($(ARCH),arm64)
+  CROSS    ?= aarch64-linux-gnu-
+  CC       := $(CROSS)gcc
+  LD       := $(CROSS)ld
+  OBJCOPY  := $(CROSS)objcopy
+  CFLAGS   := $(CFLAGS_COMMON) -march=armv8-a -mno-outline-atomics -fno-math-errno \
+              -Iarch/arm64/include -Idrivers/virt
+  ARCH_DIRS := arch/arm64 drivers/virt
+  LDSCRIPT := arch/arm64/linker.ld
+  TARGET   := $(OUT)/ribos.img
+  QEMU     := qemu-system-aarch64
+  QEMU_RUN := $(QEMU) -M virt -cpu cortex-a72 -m 256 -kernel $(OUT)/ribos.img \
+              -device ramfb -device virtio-keyboard-device -device virtio-tablet-device \
+              -netdev user,id=net0 -device virtio-net-device,netdev=net0 \
+              -drive file=$(OUT)/disk.img,if=none,format=raw,id=hd0 -device virtio-blk-device,drive=hd0 \
+              -rtc base=localtime -serial stdio $(QEMU_EXTRA)
+else ifeq ($(ARCH),x86)
+  CC       := gcc
+  LD       := ld
+  AS       := nasm
+  CFLAGS   := $(CFLAGS_COMMON) -m32 -march=i686 -fno-stack-clash-protection -fcf-protection=none \
+              -Iarch/x86/include -Idrivers/pc
+  ARCH_DIRS := arch/x86 drivers/pc
+  LDSCRIPT := arch/x86/linker.ld
+  TARGET   := $(OUT)/kernel.elf
+  QEMU     := qemu-system-i386
+  QEMU_RUN := $(QEMU) -m 128 -vga std -kernel $(OUT)/kernel.elf -nic user,model=e1000 \
+              -drive file=$(OUT)/disk.img,format=raw,if=ide,index=0 -rtc base=localtime -serial stdio $(QEMU_EXTRA)
+else
+  $(error ARCH must be arm64 or x86)
+endif
+
+SRC_C   := $(foreach d,$(COMMON_DIRS) $(ARCH_DIRS),$(wildcard $(d)/*.c))
+SRC_S   := $(foreach d,$(ARCH_DIRS),$(wildcard $(d)/*.S))
+SRC_ASM := $(foreach d,$(ARCH_DIRS),$(wildcard $(d)/*.asm))
+OBJ     := $(patsubst %.c,$(OUT)/%.o,$(SRC_C)) $(patsubst %.S,$(OUT)/%.S.o,$(SRC_S)) \
+           $(patsubst %.asm,$(OUT)/%.asm.o,$(SRC_ASM))
+
+.PHONY: all iso run test clean
+
+all: $(TARGET)
+
+$(OUT)/kernel.elf: $(OBJ) $(LDSCRIPT)
+	$(LD) -T $(LDSCRIPT) -nostdlib -z max-page-size=0x1000 -z noexecstack $(if $(filter x86,$(ARCH)),-m elf_i386) \
+	      -o $@ $(OBJ)
+	@echo "Built $@"
+
+$(OUT)/ribos.img: $(OUT)/kernel.elf
+	$(OBJCOPY) -O binary $< $@
+	@echo "Built $@ (arm64 Linux-style boot image)"
+
+$(OUT)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/%.S.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -D__ASSEMBLY__ -c $< -o $@
+
+$(OUT)/%.asm.o: %.asm
+	@mkdir -p $(dir $@)
+	$(AS) -f elf32 $< -o $@
+
+$(OUT)/disk.img:
+	@mkdir -p $(OUT)
+	python3 tools/mkdisk.py $@ 8
+
+iso: $(OUT)/ribos1.iso
+
+$(OUT)/ribos1.iso: $(OUT)/kernel.elf arch/x86/grub/grub.cfg
+	rm -rf $(OUT)/isodir
+	mkdir -p $(OUT)/isodir/boot/grub
+	cp $(OUT)/kernel.elf $(OUT)/isodir/boot/ribos.elf
+	cp arch/x86/grub/grub.cfg $(OUT)/isodir/boot/grub/grub.cfg
+	grub-mkrescue -o $@ $(OUT)/isodir 2>/dev/null
+	@echo "Built $@"
+
+run: $(TARGET) $(OUT)/disk.img
+	$(QEMU_RUN)
+
+test: $(TARGET)
+	python3 tools/qemu-test.py --arch $(ARCH) $(TARGET) $(OUT)/test
+
+clean:
+	rm -rf build
+
+-include $(OBJ:.o=.d)

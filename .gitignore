@@ -25,3 +25,7 @@ build.log
 /config/includes.chroot/usr/share/icons/Fluent-light/
 /config/includes.chroot/usr/share/icons/Fluent-dark/
 /config/includes.chroot/usr/share/icons/Fluent-white-cursors/
+
+# RibOS 1.0 (from scratch) build output
+/ribos1/build/
+__pycache__/

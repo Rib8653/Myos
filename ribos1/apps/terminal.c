@@ -1,0 +1,576 @@
+/* RibOS 1.0 - Terminal: a command prompt. */
+#include "apps.h"
+#include "fs.h"
+#include "net.h"
+
+#define MAX_LINES 300
+#define LINE_LEN  160
+#define HISTORY   16
+
+typedef struct {
+    char lines[MAX_LINES][LINE_LEN];
+    int  first, count;            /* ring buffer */
+    char input[LINE_LEN - 8];
+    int  scroll;                  /* visual rows scrolled back */
+    char history[HISTORY][LINE_LEN - 8];
+    int  nhistory, hpos;
+
+    /* background job: ping / nslookup */
+    enum { JOB_NONE, JOB_RESOLVE, JOB_PING } job;
+    bool     job_then_ping;
+    uint32_t ping_ip;
+    int      ping_total, ping_sent, ping_recv;
+    uint32_t ping_next, ping_times[16];
+    uint16_t ping_id;
+    uint32_t rtt_min, rtt_max, rtt_sum;
+} term_t;
+
+/* ---- output ---------------------------------------------------------------- */
+
+static char *new_line(term_t *t)
+{
+    int idx;
+    if (t->count < MAX_LINES) {
+        idx = (t->first + t->count) % MAX_LINES;
+        t->count++;
+    } else {
+        idx = t->first;
+        t->first = (t->first + 1) % MAX_LINES;
+    }
+    t->lines[idx][0] = 0;
+    return t->lines[idx];
+}
+
+static char *line(term_t *t, int i) { return t->lines[(t->first + i) % MAX_LINES]; }
+
+static void print(term_t *t, const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    kvsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    const char *p = buf;
+    for (;;) {
+        const char *nl = strchr(p, '\n');
+        int n = nl ? nl - p : (int)strlen(p);
+        char *l = new_line(t);
+        int len = MIN(n, LINE_LEN - 1);
+        memcpy(l, p, len);
+        l[len] = 0;
+        if (!nl)
+            break;
+        p = nl + 1;
+        if (!*p)
+            break;
+    }
+    t->scroll = 0;
+    wm_invalidate();
+}
+
+static void paint(window_t *w)
+{
+    term_t *t = w->data;
+    int cols = MAX((w->cw - 8) / FONT_W, 1), vis = MAX((w->ch - 8) / FONT_H, 1);
+    char prompt[LINE_LEN + 8];
+    bool busy = t->job != JOB_NONE;
+    ksnprintf(prompt, sizeof prompt, "A:\\>%s", t->input);
+    int total = t->count + (busy ? 0 : 1);
+    int row = vis - 1 + t->scroll;
+    for (int i = total - 1; i >= 0 && row >= 0; i--) {
+        const char *s = i < t->count ? line(t, i) : prompt;
+        bool is_prompt = i >= t->count;
+        int len = strlen(s), nrows = len ? (len + cols - 1) / cols : 1;
+        if (is_prompt && len % cols == 0 && len)
+            nrows++;    /* room for the cursor */
+        for (int r = nrows - 1; r >= 0; r--, row--) {
+            if (row >= vis || row < 0)
+                continue;
+            int y = 4 + row * FONT_H;
+            int start = r * cols, n = MAX(MIN(cols, len - start), 0);
+            gfx_text_n(4, y, s + start, n, is_prompt ? COL_WHITE : COL_LIGHTGRAY, COL_NONE);
+            if (is_prompt && r == nrows - 1 && w == wm_focused() && t->scroll == 0)
+                gfx_fill(4 + n * FONT_W, y + FONT_H - 3, FONT_W, 2, COL_WHITE);
+        }
+    }
+}
+
+/* ---- network jobs ------------------------------------------------------------ */
+
+static void ping_reply(void *ctx, uint32_t from, uint16_t id, uint16_t seq, uint8_t ttl, uint16_t bytes)
+{
+    window_t *w = ctx;
+    term_t *t = w->data;
+    if (t->job != JOB_PING || id != t->ping_id || seq == 0 || seq > (uint16_t)t->ping_total || from != t->ping_ip)
+        return;
+    uint32_t rtt = timer_ms() - t->ping_times[seq - 1];
+    t->ping_recv++;
+    t->rtt_sum += rtt;
+    t->rtt_min = MIN(t->rtt_min, rtt);
+    t->rtt_max = MAX(t->rtt_max, rtt);
+    char ip[16];
+    ip_to_str(from, ip);
+    if (rtt < 1)
+        print(t, "Reply from %s: bytes=%u time<1ms TTL=%u", ip, bytes, ttl);
+    else
+        print(t, "Reply from %s: bytes=%u time=%ums TTL=%u", ip, bytes, (unsigned)rtt, ttl);
+}
+
+static void start_ping(window_t *w, uint32_t ip, int count)
+{
+    term_t *t = w->data;
+    char s[16];
+    ip_to_str(ip, s);
+    print(t, "Pinging %s with 32 bytes of data:", s);
+    t->job = JOB_PING;
+    t->ping_ip = ip;
+    t->ping_total = CLAMP(count, 1, 16);
+    t->ping_sent = t->ping_recv = 0;
+    t->ping_next = timer_ms();
+    t->ping_id = rand32() & 0xFFFF;
+    t->rtt_min = 0xFFFFFFFF;
+    t->rtt_max = t->rtt_sum = 0;
+    icmp_add_ping_handler(ping_reply, w);
+}
+
+static void end_job(term_t *t)
+{
+    t->job = JOB_NONE;
+    print(t, "");
+}
+
+static void finish_ping(window_t *w)
+{
+    term_t *t = w->data;
+    char ip[16];
+    ip_to_str(t->ping_ip, ip);
+    int lost = t->ping_sent - t->ping_recv;
+    print(t, "");
+    print(t, "Ping statistics for %s:", ip);
+    print(t, "  Packets: sent %d, received %d, lost %d (%d%% loss)", t->ping_sent, t->ping_recv, lost,
+          t->ping_sent ? lost * 100 / t->ping_sent : 0);
+    if (t->ping_recv)
+        print(t, "  Round trip: min %ums, max %ums, average %ums", (unsigned)t->rtt_min,
+              (unsigned)t->rtt_max, (unsigned)(t->rtt_sum / t->ping_recv));
+    icmp_clear_ping_handler(w);
+    end_job(t);
+}
+
+static void resolved(void *ctx, const char *name, bool ok, uint32_t ip)
+{
+    window_t *w = ctx;
+    term_t *t = w->data;
+    if (t->job != JOB_RESOLVE)
+        return;
+    if (!ok) {
+        print(t, "Could not find host %s.", name);
+        end_job(t);
+        return;
+    }
+    char s[16];
+    ip_to_str(ip, s);
+    if (t->job_then_ping) {
+        print(t, "%s is %s", name, s);
+        start_ping(w, ip, t->ping_total);
+    } else {
+        print(t, "Name:    %s", name);
+        print(t, "Address: %s", s);
+        end_job(t);
+    }
+}
+
+static void tick(window_t *w)
+{
+    term_t *t = w->data;
+    if (t->job != JOB_PING)
+        return;
+    uint32_t now = timer_ms();
+    if (t->ping_sent < t->ping_total && (int32_t)(now - t->ping_next) >= 0) {
+        t->ping_times[t->ping_sent] = now;
+        t->ping_sent++;
+        icmp_ping(t->ping_ip, t->ping_id, t->ping_sent);
+        t->ping_next = now + 1000;
+    } else if (t->ping_sent == t->ping_total &&
+               (t->ping_recv == t->ping_total || now - t->ping_times[t->ping_sent - 1] > 2000)) {
+        finish_ping(w);
+    }
+}
+
+/* ---- commands ------------------------------------------------------------------ */
+
+static bool need_net(term_t *t)
+{
+    if (!net_if) {
+        print(t, "There is no network adapter.");
+        return false;
+    }
+    if (!net_if->ip) {
+        print(t, "The network is not configured yet (%s).", dhcp_state_name());
+        return false;
+    }
+    return true;
+}
+
+static void cmd_ipconfig(term_t *t, const char *arg)
+{
+    if (!net_if) {
+        print(t, "No network adapter was found.");
+        return;
+    }
+    if (!strcasecmp(arg, "/renew")) {
+        dhcp_start();
+        print(t, "Requesting a new address from DHCP...");
+        return;
+    }
+    char mac[18], ip[16], mask[16], gw[16], dns[16];
+    mac_to_str(net_if->mac, mac);
+    ip_to_str(net_if->ip, ip);
+    ip_to_str(net_if->netmask, mask);
+    ip_to_str(net_if->gateway, gw);
+    ip_to_str(net_if->dns, dns);
+    print(t, "Ethernet adapter: %s", net_if->name);
+    print(t, "   Link . . . . . . : %s", net_if->link_up(net_if) ? "connected" : "disconnected");
+    print(t, "   Physical address : %s", mac);
+    print(t, "   IP address . . . : %s", ip);
+    print(t, "   Subnet mask  . . : %s", mask);
+    print(t, "   Default gateway  : %s", gw);
+    print(t, "   DNS server . . . : %s", dns);
+    print(t, "   DHCP . . . . . . : %s", dhcp_state_name());
+    print(t, "   Packets  . . . . : %u received, %u sent", (unsigned)net_if->rx_packets, (unsigned)net_if->tx_packets);
+}
+
+static void cmd_dir(term_t *t)
+{
+    print(t, " Directory of A:\\");
+    print(t, "");
+    for (int i = 0; i < app_count; i++)
+        print(t, "%-14s %8s   %s", app_table[i].file, "<PROG>", app_table[i].description);
+    for (int i = 0; i < fs_count(); i++) {
+        file_t *f = fs_get(i);
+        print(t, "%-14s %8u", f->name, (unsigned)f->size);
+    }
+    char used[24];
+    format_size(fs_bytes_used(), used, sizeof used);
+    print(t, "%10d file(s), %s used", fs_count(), used);
+    print(t, "Disk: %s", fs_disk_status());
+}
+
+static void cmd_type(term_t *t, const char *name)
+{
+    file_t *f = fs_find(name);
+    if (!f) {
+        print(t, "File not found: %s", name);
+        return;
+    }
+    print(t, "%s", f->size ? (const char *)f->data : "");
+}
+
+static void cmd_mem(term_t *t)
+{
+    size_t total, used;
+    uint32_t blocks;
+    mm_stats(&total, &used, &blocks);
+    print(t, "Installed memory : %u KB", (unsigned)boot_info.mem_kb);
+    print(t, "Kernel heap      : %u KB", (unsigned)(total / 1024));
+    print(t, "  in use         : %u KB (%u blocks)", (unsigned)(used / 1024), (unsigned)blocks);
+    print(t, "  free           : %u KB", (unsigned)((total - used) / 1024));
+}
+
+static void cmd_devices(term_t *t)
+{
+    char buf[100];
+    for (int i = 0; i < hw_device_count(); i++) {
+        hw_device_describe(i, buf, sizeof buf);
+        print(t, "  %s", buf);
+    }
+}
+
+static void cmd_help(term_t *t)
+{
+    static const char *const help[] = {
+        "CLS                  Clear the screen",
+        "DIR                  List programs and files",
+        "TYPE file            Show a text file",
+        "COPY from to         Copy a file",
+        "REN old new          Rename a file",
+        "DEL file             Delete a file",
+        "ECHO text [> file]   Print text, or write it to a file",
+        "START program        Start a program (NOTEPAD, PAINT, ...)",
+        "MEM                  Memory usage",
+        "DEVICES              List hardware devices",
+        "DISKS                List disks",
+        "FORMAT               Prepare the first disk for RibFS",
+        "IPCONFIG [/renew]    Network settings, or renew DHCP",
+        "PING host [count]    Test a network connection",
+        "NSLOOKUP host        Look up a host name with DNS",
+        "ARP                  Show the ARP cache",
+        "TIME, DATE, UPTIME   Clock information",
+        "VER                  RibOS version",
+        "REBOOT, SHUTDOWN     Restart or turn off the computer",
+        "EXIT                 Close this window",
+    };
+    print(t, "RibOS commands:");
+    for (size_t i = 0; i < ARRAY_SIZE(help); i++)
+        print(t, "  %s", help[i]);
+}
+
+static void shutdown_cb(void *ctx, bool ok)
+{
+    if (ok)
+        wm_end_session(ctx != NULL);
+}
+
+static void format_cb(void *ctx, bool ok)
+{
+    window_t *w = ctx;
+    if (ok)
+        print(w->data, fs_format() ? "Disk formatted." : "No disk found, or it could not be written.");
+}
+
+static void execute(window_t *w, char *cmdline)
+{
+    term_t *t = w->data;
+    char *argv[8];
+    int argc = 0;
+    char *redirect = NULL;
+    bool append = false;
+    char *gt = strchr(cmdline, '>');
+    if (gt) {
+        append = gt[1] == '>';
+        *gt = 0;
+        redirect = gt + (append ? 2 : 1);
+        while (isspace(*redirect))
+            redirect++;
+        char *e = redirect + strlen(redirect);
+        while (e > redirect && isspace(e[-1]))
+            *--e = 0;
+    }
+    char *echo_text = NULL;
+    for (char *p = cmdline; *p && argc < 8;) {
+        while (isspace(*p))
+            p++;
+        if (!*p)
+            break;
+        if (argc == 1 && !strcasecmp(argv[0], "echo")) {
+            echo_text = p;
+            char *e = p + strlen(p);
+            while (e > p && isspace(e[-1]))
+                *--e = 0;
+            break;
+        }
+        argv[argc++] = p;
+        while (*p && !isspace(*p))
+            p++;
+        if (*p)
+            *p++ = 0;
+    }
+    if (!argc)
+        return;
+    const char *c = argv[0];
+    const char *a1 = argc > 1 ? argv[1] : "";
+
+    if (!strcasecmp(c, "help") || !strcmp(c, "?")) {
+        cmd_help(t);
+    } else if (!strcasecmp(c, "cls") || !strcasecmp(c, "clear")) {
+        t->count = 0;
+    } else if (!strcasecmp(c, "ver")) {
+        print(t, "RibOS Version " RIBOS_VERSION " for %s", arch_name());
+    } else if (!strcasecmp(c, "dir") || !strcasecmp(c, "ls")) {
+        cmd_dir(t);
+    } else if (!strcasecmp(c, "type") || !strcasecmp(c, "cat")) {
+        if (argc < 2) print(t, "Usage: TYPE file");
+        else cmd_type(t, a1);
+    } else if (!strcasecmp(c, "del") || !strcasecmp(c, "rm") || !strcasecmp(c, "erase")) {
+        if (argc < 2) print(t, "Usage: DEL file");
+        else if (!fs_delete(a1)) print(t, "File not found: %s", a1);
+        executive_refresh();
+    } else if (!strcasecmp(c, "ren") || !strcasecmp(c, "rename") || !strcasecmp(c, "mv")) {
+        if (argc < 3) print(t, "Usage: REN old new");
+        else if (!fs_rename(a1, argv[2])) print(t, "Cannot rename %s to %s", a1, argv[2]);
+        executive_refresh();
+    } else if (!strcasecmp(c, "copy") || !strcasecmp(c, "cp")) {
+        file_t *f = argc >= 3 ? fs_find(a1) : NULL;
+        if (argc < 3) print(t, "Usage: COPY from to");
+        else if (!f) print(t, "File not found: %s", a1);
+        else if (!fs_write(argv[2], f->data, f->size)) print(t, "Cannot write %s", argv[2]);
+        else print(t, "        1 file(s) copied.");
+        executive_refresh();
+    } else if (!strcasecmp(c, "echo")) {
+        const char *text = echo_text ? echo_text : "";
+        if (redirect && *redirect) {
+            file_t *f = append ? fs_find(redirect) : NULL;
+            uint32_t old = f ? f->size : 0, n = strlen(text);
+            char *buf = kmalloc(old + n + 2);
+            if (old)
+                memcpy(buf, f->data, old);
+            memcpy(buf + old, text, n);
+            buf[old + n] = '\n';
+            if (!fs_write(redirect, buf, old + n + 1))
+                print(t, "Cannot write %s", redirect);
+            kfree(buf);
+            executive_refresh();
+        } else {
+            print(t, "%s", text);
+        }
+    } else if (!strcasecmp(c, "start") || !strcasecmp(c, "run")) {
+        if (argc < 2) print(t, "Usage: START program [file]");
+        else if (!app_run(a1, argc > 2 ? argv[2] : NULL) && !(fs_find(a1) && app_open_file(a1)))
+            print(t, "Bad command or file name: %s", a1);
+    } else if (!strcasecmp(c, "mem")) {
+        cmd_mem(t);
+    } else if (!strcasecmp(c, "devices") || !strcasecmp(c, "pci") || !strcasecmp(c, "lspci")) {
+        cmd_devices(t);
+    } else if (!strcasecmp(c, "disks")) {
+        for (int i = 0; i < block_count(); i++) {
+            blockdev_t *d = block_get(i);
+            print(t, "disk%d: %s, %u MB", i, d->name, (unsigned)(d->sectors / 2048));
+        }
+        if (!block_count()) print(t, "No disks found.");
+        print(t, "File system: %s", fs_disk_status());
+    } else if (!strcasecmp(c, "format")) {
+        wm_confirm("Format disk", "Format the first disk for RibOS? Everything on it will be erased.", format_cb, w);
+    } else if (!strcasecmp(c, "ipconfig") || !strcasecmp(c, "ifconfig")) {
+        cmd_ipconfig(t, a1);
+    } else if (!strcasecmp(c, "ping")) {
+        if (argc < 2) {
+            print(t, "Usage: PING host [count]");
+        } else if (need_net(t)) {
+            uint32_t ip;
+            int count = argc > 2 ? atoi(argv[2]) : 4;
+            if (ip_parse(a1, &ip)) {
+                t->ping_total = count;
+                start_ping(w, ip, count);
+            } else if (dns_resolve(a1, resolved, w)) {
+                t->job = JOB_RESOLVE;
+                t->job_then_ping = true;
+                t->ping_total = count;
+            } else {
+                print(t, "Cannot look up %s right now.", a1);
+            }
+        }
+    } else if (!strcasecmp(c, "nslookup")) {
+        if (argc < 2) {
+            print(t, "Usage: NSLOOKUP host");
+        } else if (need_net(t)) {
+            char dns[16];
+            ip_to_str(net_if->dns, dns);
+            print(t, "Server:  %s", dns);
+            if (dns_resolve(a1, resolved, w)) {
+                t->job = JOB_RESOLVE;
+                t->job_then_ping = false;
+            } else {
+                print(t, "The resolver is busy.");
+            }
+        }
+    } else if (!strcasecmp(c, "arp")) {
+        int n = arp_count();
+        if (!n) print(t, "The ARP cache is empty.");
+        for (int i = 0; i < n; i++) {
+            uint32_t ip;
+            uint8_t mac[6];
+            char s[16], m[18];
+            if (arp_entry(i, &ip, mac)) {
+                ip_to_str(ip, s);
+                mac_to_str(mac, m);
+                print(t, "  %-16s %s", s, m);
+            }
+        }
+    } else if (!strcasecmp(c, "time") || !strcasecmp(c, "date")) {
+        rtc_time_t tm;
+        rtc_read(&tm);
+        print(t, "%s %d %s %d, %02d:%02d:%02d", rtc_day_names[tm.weekday], tm.day, rtc_month_names[tm.month - 1],
+              tm.year, tm.hour, tm.min, tm.sec);
+    } else if (!strcasecmp(c, "uptime")) {
+        char buf[24];
+        format_uptime(timer_ms(), buf, sizeof buf);
+        print(t, "Up %s", buf);
+    } else if (!strcasecmp(c, "reboot") || !strcasecmp(c, "restart")) {
+        wm_confirm("Restart", "Restart the computer?", shutdown_cb, (void *)1);
+    } else if (!strcasecmp(c, "shutdown")) {
+        wm_confirm("Shut down", "Turn off the computer?", shutdown_cb, NULL);
+    } else if (!strcasecmp(c, "exit")) {
+        wm_close(w);
+    } else if (app_find(c)) {
+        app_run(c, a1[0] ? a1 : NULL);
+    } else {
+        print(t, "Bad command or file name: %s", c);
+    }
+}
+
+static void key(window_t *w, int k, int mods)
+{
+    term_t *t = w->data;
+    int len = strlen(t->input);
+    if ((mods & MOD_CTRL) && (k == 'c' || k == 'C')) {
+        if (t->job == JOB_PING) {
+            print(t, "^C");
+            finish_ping(w);
+        } else if (t->job == JOB_RESOLVE) {
+            dns_cancel(w);
+            print(t, "^C");
+            end_job(t);
+        } else {
+            print(t, "A:\\>%s^C", t->input);
+            t->input[0] = 0;
+        }
+        return;
+    }
+    if (k == KEY_PGUP) { t->scroll += 5; return; }
+    if (k == KEY_PGDN) { t->scroll = MAX(t->scroll - 5, 0); return; }
+    if (t->job != JOB_NONE)
+        return;
+    if (k == KEY_ENTER) {
+        print(t, "A:\\>%s", t->input);
+        if (t->input[0]) {
+            if (t->nhistory == HISTORY) {
+                memmove(t->history[0], t->history[1], sizeof t->history[0] * (HISTORY - 1));
+                t->nhistory--;
+            }
+            strlcpy(t->history[t->nhistory++], t->input, sizeof t->history[0]);
+        }
+        t->hpos = t->nhistory;
+        char cmd[sizeof t->input];
+        strlcpy(cmd, t->input, sizeof cmd);
+        t->input[0] = 0;
+        execute(w, cmd);
+        if (!w->dead && t->job == JOB_NONE && strcasecmp(cmd, "cls") && strcasecmp(cmd, "clear") && cmd[0])
+            print(t, "");
+    } else if (k == KEY_BACKSPACE) {
+        if (len)
+            t->input[len - 1] = 0;
+    } else if (k == KEY_ESC) {
+        t->input[0] = 0;
+    } else if (k == KEY_UP || k == KEY_DOWN) {
+        t->hpos = CLAMP(t->hpos + (k == KEY_UP ? -1 : 1), 0, t->nhistory);
+        strlcpy(t->input, t->hpos < t->nhistory ? t->history[t->hpos] : "", sizeof t->input);
+    } else if (k >= 32 && k < 256 && len < (int)sizeof t->input - 1 && !(mods & (MOD_CTRL | MOD_ALT))) {
+        t->input[len] = k;
+        t->input[len + 1] = 0;
+    }
+    t->scroll = 0;
+}
+
+static void destroy(window_t *w)
+{
+    icmp_clear_ping_handler(w);
+    dns_cancel(w);
+    kfree(w->data);
+}
+
+window_t *terminal_launch(const char *arg)
+{
+    window_t *w = wm_create("Terminal", ICON_TERMINAL);
+    if (!w)
+        return NULL;
+    term_t *t = kzalloc(sizeof *t);
+    w->data = t;
+    w->bg = COL_BLACK;
+    w->on_paint = paint;
+    w->on_key = key;
+    w->on_tick = tick;
+    w->on_destroy = destroy;
+    print(t, "RibOS Terminal, version " RIBOS_VERSION);
+    print(t, "Type HELP for a list of commands.");
+    print(t, "");
+    return w;
+}
