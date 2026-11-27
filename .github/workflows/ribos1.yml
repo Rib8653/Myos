@@ -30,7 +30,10 @@ jobs:
 
       - name: Install tools
         run: |
-          sudo apt-get update
+          # The runners ship extra package sources (e.g. Microsoft's) that we
+          # don't need and that sometimes fail; use Ubuntu's archive only.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update || true
           sudo apt-get install -y --no-install-recommends make python3 python3-pil \
             gcc-aarch64-linux-gnu qemu-system-arm \
             gcc nasm qemu-system-x86 grub-pc-bin grub-common xorriso mtools
