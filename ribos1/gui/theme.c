@@ -24,6 +24,21 @@ static const xp_scheme_t xp_schemes[] = {
 };
 #define XP_COUNT ((int)ARRAY_SIZE(xp_schemes))
 
+/* the Aero look (RibOS 7): glass frames in a tint of the scheme's colour */
+typedef struct {
+    const char *name;
+    uint32_t tint, tint_in, bar, highlight;
+    int alpha, alpha_in;
+} aero_scheme_t;
+static const aero_scheme_t aero_schemes[] = {
+    { "RibOS 7 Aero",          0x4A86C8, 0xA8C4E0, 0x16243A, 0x3399FF, 110, 80 },
+    { "RibOS 7 Aero Twilight", 0x2C4E7A, 0x8094B0, 0x0C1424, 0x3399FF, 140, 100 },
+    { "RibOS 7 Aero Leaf",     0x4E9A56, 0xA8C8A8, 0x14301A, 0x3C9A48, 110, 80 },
+    { "RibOS 7 Aero Rose",     0xC0567A, 0xD8A8B8, 0x341420, 0xD0507A, 110, 80 },
+    { "RibOS 7 Aero Graphite", 0x5A6068, 0xB0B4B8, 0x18191C, 0x5A7088, 120, 90 },
+};
+#define AERO_COUNT ((int)ARRAY_SIZE(aero_schemes))
+
 /* the classic look: name, desktop, active title (two ends), inactive title
  * (two ends), face, selection; the other 3D colours are worked out from the
  * face colour */
@@ -38,7 +53,7 @@ static const scheme_t schemes[] = {
     { "Classic Graphite", 0x404850, 0x283038, 0x607080, 0x707880, 0x98A0A8, 0xB8BCC0, 0x384858 },
     { "Classic Monochrome", 0x808080, 0x000000, 0x000000, 0x808080, 0x808080, 0xC0C0C0, 0x000000 },
 };
-const int theme_count = XP_COUNT + (int)ARRAY_SIZE(schemes);
+const int theme_count = AERO_COUNT + XP_COUNT + (int)ARRAY_SIZE(schemes);
 theme_t theme;
 static int current_theme;
 
@@ -55,15 +70,49 @@ uint32_t color_mix(uint32_t a, uint32_t b, int t) { return mix(a, b, t); }
 const char *theme_name(int i)
 {
     i = CLAMP(i, 0, theme_count - 1);
+    if (i < AERO_COUNT)
+        return aero_schemes[i].name;
+    i -= AERO_COUNT;
     return i < XP_COUNT ? xp_schemes[i].name : schemes[i - XP_COUNT].name;
 }
 
-bool theme_is_xp(int i) { return i < XP_COUNT; }
+bool theme_is_xp(int i) { return i < AERO_COUNT + XP_COUNT; }
+bool theme_is_aero(int i) { return i < AERO_COUNT; }
 
 void theme_make(int i, theme_t *t)
 {
     i = CLAMP(i, 0, theme_count - 1);
     memset(t, 0, sizeof *t);
+    if (i < AERO_COUNT) {
+        /* the XP look's widgets, with Windows 7's colours and glass on top */
+        const aero_scheme_t *a = &aero_schemes[i];
+        theme_make(AERO_COUNT, t);
+        t->name = a->name;
+        t->aero = true;
+        t->glass = a->tint;
+        t->glass_in = a->tint_in;
+        t->glass_alpha = a->alpha;
+        t->glass_alpha_in = a->alpha_in;
+        t->bar_glass = a->bar;
+        t->desktop = 0x1E5A9C;
+        t->face = 0xF0F0F0;
+        t->light = 0xE3E3E3;
+        t->shadow = 0xA0A0A0;
+        t->dark = 0x696969;
+        t->highlight = a->highlight;
+        t->highlight_text = COL_WHITE;
+        t->title_active_text = COL_BLACK;
+        t->title_inactive_text = 0x444444;
+        t->border = 0x707070;
+        t->field_border = 0xABADB3;
+        t->pane_top = 0xF1F5FB;
+        t->pane_bottom = 0xDCE6F4;
+        t->link = 0x0066CC;
+        t->menu = 0xF0F0F0;
+        t->tooltip = 0xF5F7FB;
+        return;
+    }
+    i -= AERO_COUNT;
     if (i < XP_COUNT) {
         const xp_scheme_t *x = &xp_schemes[i];
         t->name = x->name;
@@ -143,8 +192,10 @@ void theme_make(int i, theme_t *t)
     t->link = s->sel;
 }
 
-int wm_title_h(void) { return theme.xp ? 25 : 18; }
-int wm_taskbar_h(void) { return theme.xp ? 30 : 28; }
+int wm_title_h(void) { return theme.aero ? 21 : theme.xp ? 25 : 18; }
+int wm_taskbar_h(void) { return theme.aero ? 40 : theme.xp ? 30 : 28; }
+int wm_frame(void) { return theme.aero ? 8 : 4; }
+int wm_thin_frame(void) { return theme.aero ? 7 : 3; }
 
 void theme_apply(int i)
 {
@@ -174,7 +225,7 @@ int pattern_index(void) { return current_pattern; }
 
 /* ---- wallpapers: pictures worked out when chosen ------------------------------ */
 
-const char *const wallpaper_names[] = { "(None)", "Clouds", "Sunrise", "Night Sky", "Blueprint", "Meadow" };
+const char *const wallpaper_names[] = { "(None)", "Clouds", "Sunrise", "Night Sky", "Blueprint", "Meadow", "RibOS 7" };
 const int wallpaper_count = ARRAY_SIZE(wallpaper_names);
 static int current_wallpaper;
 static uint32_t *wall;              /* scr_w x scr_h, or NULL */
@@ -246,9 +297,63 @@ static void paint_meadow(uint32_t *buf, int w, int h)
         }
 }
 
+/* RibOS 7: deep blue light with glowing ribbons sweeping across, and the
+ * logo glowing in the middle */
+void paint_seven(uint32_t *buf, int w, int h)
+{
+    int cx = w / 2, cy = h * 9 / 20;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int dx = (x - cx) * 1024 / MAX(w, 1), dy = (y - cy) * 1024 / MAX(h, 1);
+            int d = (int)k_sqrt((double)(dx * dx + dy * dy));       /* 0 .. ~700 */
+            uint32_t c = mix(0x2A7FD0, 0x082650, CLAMP(d * 256 / 620, 0, 255));
+            buf[y * w + x] = c;
+        }
+    /* ribbons of light: curves y = base + amp * sin(x), bright at their centre line */
+    static const struct { int base, amp, width; double freq, phase; uint32_t col; int strength; } rib[] = {
+        { 560, 140, 70, 0.0045, 0.2, 0x7FE0FF, 120 },
+        { 600, 160, 34, 0.0050, 0.9, 0xB8F4FF, 150 },
+        { 520, 120, 120, 0.0038, 2.2, 0x3FA8F0, 90 },
+        { 660, 90, 26, 0.0062, 1.7, 0xE8FFFF, 120 },
+        { 470, 170, 16, 0.0044, 3.0, 0xFFFFFF, 110 },
+    };
+    for (unsigned k = 0; k < ARRAY_SIZE(rib); k++)
+        for (int x = 0; x < w; x++) {
+            int xs = x * 1024 / MAX(w, 1);
+            double cyr = rib[k].base - rib[k].amp * k_sin(xs * rib[k].freq * 2 + rib[k].phase) - xs * 0.12;
+            int c0 = (int)(cyr * h / 768);
+            int half = rib[k].width * h / 768 + 1;
+            for (int y = MAX(c0 - half * 2, 0); y < MIN(c0 + half * 2, h); y++) {
+                int d = ABS_DIFF(y, c0);
+                int a = rib[k].strength * MAX(0, 4 * half * half - d * d * 2) / (4 * half * half);
+                /* the ribbons fade towards the edges of the screen */
+                a = a * CLAMP(256 - ABS_DIFF(xs, 600) / 3, 40, 256) / 256;
+                buf[y * w + x] = mix(buf[y * w + x], rib[k].col, CLAMP(a, 0, 255));
+            }
+        }
+    /* a glow behind the logo, then the logo */
+    int r = h / 5;
+    for (int y = MAX(cy - r, 0); y < MIN(cy + r, h); y++)
+        for (int x = MAX(cx - r, 0); x < MIN(cx + r, w); x++) {
+            int d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+            if (d2 < r * r)
+                buf[y * w + x] = mix(buf[y * w + x], 0xC8F0FF, (r * r - d2) * 150 / (r * r));
+        }
+    int size = MAX(h / 7, 24);
+    gfx_offscreen_begin(buf, w, h);
+    for (int i = 6; i > 0; i--)
+        gfx_round_alpha(cx - size / 2 - i * 2, cy - size / 2 - i * 2, size + i * 4, size + i * 4, size / 6 + i * 2, COL_WHITE, 18);
+    logo_draw(cx - size / 2, cy - size / 2, size);
+    gfx_gradient_alpha(cx - size / 2, cy - size / 2, size, size / 2, COL_WHITE, COL_WHITE, 90, 10);
+    gfx_offscreen_end();
+}
+
 static void paint_wallpaper(int which, uint32_t *buf, int w, int h)
 {
     switch (which) {
+    case 6:
+        paint_seven(buf, w, h);
+        break;
     case 5:
         paint_meadow(buf, w, h);
         break;
@@ -402,7 +507,7 @@ static int ini_int(const char *text, uint32_t size, const char *key, int def)
 void settings_load(void)
 {
     theme_apply(0);
-    wallpaper_apply(5);
+    wallpaper_apply(6);
     file_t *f = fs_find("RIBOS.INI");
     if (!f || !f->data)
         return;
@@ -412,7 +517,7 @@ void settings_load(void)
     t[n] = 0;
     theme_apply(ini_int(t, n, "scheme", 0));
     pattern_apply(ini_int(t, n, "pattern", 0));
-    wallpaper_apply(ini_int(t, n, "wallpaper", 5));
+    wallpaper_apply(ini_int(t, n, "wallpaper", 6));
     saver_index = ini_int(t, n, "saver", 1);
     saver_minutes = CLAMP(ini_int(t, n, "saverwait", 5), 1, 60);
     dblclick_ms = CLAMP(ini_int(t, n, "doubleclick", 450), 200, 900);

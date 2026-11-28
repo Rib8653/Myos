@@ -173,10 +173,10 @@ static void draw_page(void)
     char buf[160];
     switch (su.page) {
     case S_WELCOME:
-        page_header(x, y, "Welcome to RibOS XP Setup", "You can install RibOS, or try it first.", ICON_SETUP);
-        choice(bx, by, PW - 48, ICON_SETUP, "Install RibOS XP on this computer",
+        page_header(x, y, "Welcome to RibOS 7 Setup", "You can install RibOS, or try it first.", ICON_SETUP);
+        choice(bx, by, PW - 48, ICON_SETUP, "Install RibOS 7 on this computer",
                "Puts RibOS on the hard disk, so the computer starts it without the CD.", su.install);
-        choice(bx, by + 84, PW - 48, ICON_LOGO, "Try RibOS XP without installing",
+        choice(bx, by + 84, PW - 48, ICON_LOGO, "Try RibOS 7 without installing",
                "Runs RibOS from the CD. Nothing on the computer changes.", !su.install);
         gfx_text(bx, by + 186, "To choose, click an option, then click the button below.", 0x404040, COL_NONE);
         break;
@@ -191,7 +191,7 @@ static void draw_page(void)
         page_header(x, y, "Where do you want to install RibOS?", "Choose a disk.", ICON_DRIVE);
         if (!su.have_source) {
             wrap(bx, by, PW - 48, "Setup cannot find the RibOS CD it needs to copy RibOS from. Start the computer "
-                                  "from the RibOS XP CD (ribos-arm64.iso) and run Setup again.", 0xA00000, 16);
+                                  "from the RibOS 7 CD (ribos-arm64.iso) and run Setup again.", 0xA00000, 16);
             break;
         }
         if (!su.ndisks) {
@@ -266,13 +266,13 @@ static void draw_page(void)
         ui_sunken(bx, by + 36, PW - 48, 22, COL_WHITE);
         for (int i = 0; i < (PW - 54) * su.percent / 100 / 10; i++)
             gfx_gradient(bx + 3 + i * 10, by + 39, 8, 16, 0x6CDB6C, 0x2E9A2E);
-        wrap(bx, by + 90, PW - 48, "RibOS XP: a fresh look, a Start menu with your favourite programs at hand, "
-                                   "programs loaded from the disk that run side by side, and your files kept safe "
-                                   "on the hard disk.", 0x0A246A, 16);
+        wrap(bx, by + 90, PW - 48, "RibOS 7: see-through glass windows, a taskbar with your programs at hand, a "
+                                   "Start menu that finds things as you type, Internet Explorer, and Windows "
+                                   "programs made for ARM64.", 0x0A246A, 16);
         break;
     case S_DONE:
-        page_header(x, y, "Completing RibOS XP Setup", "RibOS is installed.", ICON_LOGO);
-        wrap(bx, by, PW - 48, "RibOS XP is now on your hard disk.\n\n"
+        page_header(x, y, "Completing RibOS 7 Setup", "RibOS is installed.", ICON_LOGO);
+        wrap(bx, by, PW - 48, "RibOS 7 is now on your hard disk.\n\n"
                               "Before you restart, remove the CD so the computer starts from the disk: in UTM, "
                               "click the CD/DVD button in the toolbar and choose Eject (or clear the drive in "
                               "the VM's settings).\n\n"

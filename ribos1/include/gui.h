@@ -90,6 +90,17 @@ void     gfx_blit(int x, int y, int w, int h, const uint32_t *src, int stride);
 /* draw into a w x h bitmap instead of the screen until gfx_offscreen_end() */
 void     gfx_offscreen_begin(uint32_t *buf, int w, int h);
 void     gfx_offscreen_end(void);
+/* the Aero look: frosted glass (what is behind, blurred and tinted alpha/256),
+ * transparency, shadows and glowing text */
+void     gfx_glass(int x, int y, int w, int h, uint32_t tint, int alpha);
+void     gfx_glass_round(int x, int y, int w, int h, uint32_t tint, int alpha, int r_top, int r_bottom);
+void     gfx_fill_alpha(int x, int y, int w, int h, uint32_t c, int alpha);
+void     gfx_round_alpha(int x, int y, int w, int h, int r, uint32_t c, int alpha);
+void     gfx_round_outline_alpha(int x, int y, int w, int h, int r, uint32_t c, int alpha);
+void     gfx_gradient_alpha(int x, int y, int w, int h, uint32_t top, uint32_t bottom, int a_top, int a_bottom);
+void     gfx_shadow(int x, int y, int w, int h, int size, int strength);
+void     gfx_text_glow(int x, int y, const char *s, bool bold, uint32_t fg, uint32_t glow, int strength);
+void     gfx_blit_scaled(int x, int y, int w, int h, const uint32_t *src, int sw, int sh);
 
 /* mouse pointer, drawn straight onto the screen above the back buffer */
 void gfx_cursor_move(int x, int y);
@@ -132,15 +143,23 @@ typedef struct theme {
     uint32_t field_border;                  /* edit fields, lists */
     uint32_t pane_top, pane_bottom;         /* Explorer's task pane */
     uint32_t link;                          /* links in the task pane */
+    /* the Aero look */
+    bool aero;
+    uint32_t glass, glass_in;               /* frame tint: active, inactive */
+    int glass_alpha, glass_alpha_in;        /* how much of the tint, /256 */
+    uint32_t bar_glass;                     /* the taskbar's tint */
 } theme_t;
 int wm_title_h(void);                       /* depend on the look */
 int wm_taskbar_h(void);
+int wm_frame(void);
+int wm_thin_frame(void);
 extern theme_t theme;
 extern const int theme_count;
 void        theme_apply(int index);
 int         theme_index(void);
 const char *theme_name(int index);
 bool        theme_is_xp(int index);
+bool        theme_is_aero(int index);
 void        theme_make(int index, theme_t *out);       /* for previews */
 uint32_t    color_mix(uint32_t a, uint32_t b, int t);   /* t/256 of the way from a to b */
 
@@ -154,6 +173,7 @@ extern const int wallpaper_count;
 void wallpaper_apply(int index);
 int  wallpaper_index(void);
 void paint_clouds(uint32_t *buf, int w, int h, int stride);
+void paint_seven(uint32_t *buf, int w, int h);     /* the RibOS 7 wallpaper */
 void desktop_fill(int x, int y, int w, int h);      /* wallpaper, or colour + pattern */
 void desktop_preview(int x, int y, int w, int h, int wallpaper, int pattern);
 
@@ -223,8 +243,8 @@ void ui_icon_label(int cx, int y, int max_w, const char *label, bool selected, u
 /* ---- the window manager (wm.c, menu.c, taskbar.c, dialog.c, desktop.c) ---- */
 #define TITLE_H    wm_title_h()
 #define MENU_H     19
-#define FRAME      4            /* resizable border */
-#define THIN_FRAME 3
+#define FRAME      wm_frame()        /* resizable border */
+#define THIN_FRAME wm_thin_frame()
 #define TASKBAR_H  wm_taskbar_h()
 
 enum { EV_DOWN, EV_UP, EV_MOVE, EV_DBLCLICK };

@@ -8,7 +8,7 @@
 #include "arch.h"      /* arch/<arch>/include/arch.h */
 
 #define RIBOS_NAME    "RibOS"
-#define RIBOS_VERSION "XP"
+#define RIBOS_VERSION "7"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))

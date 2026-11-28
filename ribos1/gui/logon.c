@@ -181,7 +181,16 @@ void logon_draw(void)
 {
     gfx_reset_view();
     int bh = band_h();
-    if (welcome_until) {
+    if (theme.aero) {                       /* the wallpaper's blue light, dimmed */
+        desktop_fill(0, 0, scr_w, scr_h);
+        gfx_fill_alpha(0, 0, scr_w, scr_h, 0x062040, 110);
+        if (welcome_until) {
+            int w = gfx_font_width(&font_huge, "Welcome");
+            gfx_text_font(&font_huge, (scr_w - w) / 2 + 2, scr_h / 2 - 18, "Welcome", 0x06203A);
+            gfx_text_font(&font_huge, (scr_w - w) / 2, scr_h / 2 - 20, "Welcome", COL_WHITE);
+            return;
+        }
+    } else if (welcome_until) {
         gfx_gradient(0, 0, scr_w, scr_h, 0x5A7EDC, 0x4B6CD3);
         gfx_fill(0, 0, scr_w, bh, 0x00309C);
         gfx_fill(0, scr_h - bh, scr_w, bh, 0x00309C);
@@ -190,6 +199,7 @@ void logon_draw(void)
         gfx_text_font(&font_huge, (scr_w - w) / 2, scr_h / 2 - 20, "welcome", COL_WHITE);
         return;
     }
+    if (!theme.aero) {
     gfx_fill(0, 0, scr_w, bh, 0x00309C);
     gfx_gradient(0, bh, scr_w, scr_h - 2 * bh, 0x5A7EDC, 0x5072D8);
     for (int x = 0; x < scr_w; x++) {                   /* soft lines between the bands */
@@ -202,12 +212,13 @@ void logon_draw(void)
         int t = 256 - ABS_DIFF((y - bh) * 2, scr_h - 2 * bh) * 256 / (scr_h - 2 * bh);
         gfx_pixel(scr_w / 2, y, color_mix(0x5A7EDC, COL_WHITE, t * 3 / 4));
     }
+    }
     /* the left half: the name and an invitation */
     int ly = scr_h / 2 - 50, right = scr_w / 2 - 30;
     int wr = gfx_font_width(&font_huge, "RibOS");
     logo_draw(right - wr - 70, ly - 6, 56);
     gfx_text_font(&font_huge, right - wr - 4, ly + 4, "RibOS", COL_WHITE);
-    gfx_text_font(&font_large_bold, right - 2, ly - 2, "xp", 0xF7A13A);
+    gfx_text_font(&font_large_bold, right - 2, ly - 2, theme.aero ? "7" : "xp", 0xF7A13A);
     const char *hint = "To begin, click your user name";
     gfx_text_font(&font_large, right - gfx_font_width(&font_large, hint), ly + 64, hint, COL_WHITE);
     /* the users */
@@ -215,7 +226,10 @@ void logon_draw(void)
         int x, y, w, h;
         tile_rect(i, &x, &y, &w, &h);
         bool on = i == sel;
-        if (on) {
+        if (on && theme.aero) {
+            gfx_glass_round(x - 6, y - 4, w, h + 8, 0x6AA8E8, 110, 5, 5);
+            gfx_round_outline_alpha(x - 6, y - 4, w, h + 8, 5, COL_WHITE, 140);
+        } else if (on) {
             gfx_gradient(x - 6, y - 4, w, h + 8, 0x1E50C8, 0x5A7EDC);
             ui_round_outline(x - 6, y - 4, w, h + 8, 0x7A9AE8);
         }
@@ -324,14 +338,14 @@ void logon_key(int key, int mods)
     wm_invalidate();
 }
 
-static void tour(void) { app_run("HELP.EXE", "Welcome to RibOS XP"); }
+static void tour(void) { app_run("HELP.EXE", "Welcome to RibOS 7"); }
 
 void logon_tick(void)
 {
     if (welcome_until && (int32_t)(timer_ms() - welcome_until) >= 0) {
         welcome_until = 0;
         wm_invalidate();
-        wm_balloon("Welcome to RibOS XP", "Click here to find out what is new, or click Start to begin.", tour);
+        wm_balloon("Welcome to RibOS 7", "Click here to find out what is new, or click Start to begin.", tour);
     }
 }
 

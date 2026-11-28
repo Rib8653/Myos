@@ -13,8 +13,10 @@
 #include "proc.h"
 
 #define MAX_WINDOWS 32
-#define BTN_W (theme.xp ? 21 : 16)
-#define BTN_H (theme.xp ? 21 : 14)
+#define BTN_W (theme.aero ? 43 : theme.xp ? 21 : 16)     /* the close button */
+#define BTN_H (theme.aero ? 19 : theme.xp ? 21 : 14)
+/* the Aero look's minimize and maximize buttons are narrower than close */
+#define BTN_W_OF(kind) (theme.aero && (kind) % 100 != HT_CLOSE ? 26 : BTN_W)
 
 static window_t *wins[MAX_WINDOWS];
 static int nwins;
@@ -30,8 +32,10 @@ static uint32_t last_click_time, last_input;
 static int last_click_x, last_click_y;
 static bool last_double;
 
-/* a title-bar button held down */
+/* a title-bar button held down, and the one the pointer is over */
 static struct { window_t *w; int ht; bool inside; } held;
+static struct { window_t *w; int ht; } hot;
+static bool paint_hot;
 
 /* dragging a window or one of its edges */
 enum { DRAG_NONE, DRAG_PENDING, DRAG_ACTIVE };
@@ -43,6 +47,7 @@ static struct {
     int mode, edges;            /* edges == 0: moving */
     window_t *w;
     int sx, sy, ox, oy, ow, oh, nx, ny, nw, nh;
+    int snap;                   /* Aero Snap: 1 maximize, 2 left half, 3 right half */
 } drag;
 
 /* Alt+Tab */
@@ -128,13 +133,28 @@ static bool dialog_style(window_t *w) { return w->no_minimize && w->no_maximize;
 static void title_buttons(window_t *w, int *min_x, int *max_x, int *close_x)
 {
     int f = frame_of(w), right = w->x + w->w - f - (theme.xp ? 3 : 2);
+    if (theme.aero)                         /* hanging from the top edge, as one group */
+        right = w->x + w->w - (w->maximized ? f + 2 : 6);
     *close_x = right - BTN_W;
     if (dialog_style(w)) {
         *min_x = *max_x = -1000;
         return;
     }
+    if (theme.aero) {
+        *max_x = *close_x - 26;
+        *min_x = *max_x - 26;
+        return;
+    }
     *max_x = *close_x - 2 - BTN_W;
     *min_x = *max_x - BTN_W - (theme.xp ? 2 : 0);
+}
+
+/* the top of the title-bar buttons */
+static int button_y(window_t *w)
+{
+    if (theme.aero)
+        return w->y + (w->maximized ? frame_of(w) : 1);
+    return w->y + frame_of(w) + (TITLE_H - BTN_H) / 2;
 }
 
 enum { HT_NONE, HT_CLIENT, HT_TITLE, HT_MENU, HT_SYSBOX, HT_MIN, HT_MAX, HT_CLOSE, HT_BORDER };
@@ -145,6 +165,15 @@ static int hit_test(window_t *w, int x, int y, int *edges)
         return HT_NONE;
     int f = frame_of(w);
     *edges = 0;
+    if (theme.aero) {                       /* the buttons reach into the top edge */
+        int min_x, max_x, close_x, by = button_y(w);
+        title_buttons(w, &min_x, &max_x, &close_x);
+        if (y >= by && y < by + BTN_H) {
+            if (x >= close_x && x < close_x + BTN_W) return HT_CLOSE;
+            if (x >= max_x && x < max_x + 26) return HT_MAX;
+            if (x >= min_x && x < min_x + 26) return HT_MIN;
+        }
+    }
     if (x < w->x + f || x >= w->x + w->w - f || y < w->y + f || y >= w->y + w->h - f) {
         if (!w->resizable || w->maximized)
             return HT_TITLE;            /* fixed frames just let you grab the window */
@@ -168,8 +197,8 @@ static int hit_test(window_t *w, int x, int y, int *edges)
     if (y < ty + TITLE_H) {
         int min_x, max_x, close_x;
         title_buttons(w, &min_x, &max_x, &close_x);
-        int by = ty + (TITLE_H - BTN_H) / 2;
-        bool on_btn_row = y >= by && y < by + BTN_H;
+        int by = button_y(w);
+        bool on_btn_row = y >= by && y < by + BTN_H && !theme.aero;
         if (x < w->x + f + 18)
             return HT_SYSBOX;
         if (on_btn_row && x >= close_x && x < close_x + BTN_W) return HT_CLOSE;
@@ -526,9 +555,67 @@ static void xp_glyph(int x, int y, int kind, uint32_t c, uint32_t bg)
     }
 }
 
+/* the Aero look's caption buttons: glass, with a red close button */
+static void aero_glyph(int x, int y, int bw, int kind, uint32_t c)
+{
+    int cx = x + bw / 2, cy = y + BTN_H / 2;
+    switch (kind) {
+    case HT_MIN:
+        gfx_fill(cx - 5, cy + 2, 10, 3, c);
+        break;
+    case HT_MAX:
+        gfx_rect(cx - 5, cy - 4, 10, 8, c);
+        gfx_fill(cx - 5, cy - 4, 10, 3, c);
+        break;
+    case HT_MAX + 100:
+        gfx_rect(cx - 2, cy - 5, 8, 6, c);
+        gfx_fill(cx - 2, cy - 5, 8, 2, c);
+        gfx_rect(cx - 6, cy - 1, 8, 6, c);
+        gfx_fill(cx - 6, cy - 1, 8, 2, c);
+        break;
+    case HT_CLOSE:
+        for (int i = 0; i < 8; i++) {
+            gfx_fill(cx - 5 + i, cy - 4 + i, 3, 1, c);
+            gfx_fill(cx + 2 - i, cy - 4 + i, 3, 1, c);
+        }
+        break;
+    }
+}
+
+static void aero_button(int x, int y, int kind, bool down, bool hover, bool enabled, bool active)
+{
+    int bw = BTN_W_OF(kind), bh = BTN_H;
+    if (kind % 100 == HT_CLOSE) {
+        uint32_t t1 = 0xE8A493, t2 = 0xD8705A, b1 = 0xC7381E, b2 = 0xD9694A;
+        if (hover && !down)
+            t1 = 0xF7BBAA, t2 = 0xEF8064, b1 = 0xE0401C, b2 = 0xF26A3E;
+        if (down)
+            t1 = 0xC86A55, t2 = 0xB0402A, b1 = 0x8E1C08, b2 = 0xA8381C;
+        if (!active && !hover)
+            t1 = color_mix(t1, 0xD8E0EA, 170), t2 = color_mix(t2, 0xD8E0EA, 170),
+            b1 = color_mix(b1, 0xC8D2DE, 170), b2 = color_mix(b2, 0xC8D2DE, 170);
+        gfx_gradient(x, y, bw, bh / 2, t1, t2);
+        gfx_gradient(x, y + bh / 2, bw, bh - bh / 2, b1, b2);
+    } else {
+        gfx_gradient_alpha(x, y, bw, bh / 2, COL_WHITE, COL_WHITE, 110, 60);
+        gfx_gradient_alpha(x, y + bh / 2, bw, bh - bh / 2, 0x9CB8D8, 0xC8DCF0, 70, 110);
+        if (hover && enabled)
+            gfx_gradient_alpha(x, y, bw, bh, 0x9AD4FF, 0x2A8AE0, 120, 200);
+        if (down && enabled)
+            gfx_gradient_alpha(x, y, bw, bh, 0x2060A8, 0x6AA8E0, 200, 160);
+    }
+    uint32_t gc = enabled ? COL_WHITE : 0xC8D0DA;
+    aero_glyph(x + 1, y + 1, bw, kind, 0x203040);
+    aero_glyph(x, y, bw, kind, gc);
+}
+
 void wm_paint_button(int x, int y, int kind, bool down, bool enabled, bool active)
 {
     int bw = BTN_W, bh = BTN_H;
+    if (theme.aero) {
+        aero_button(x, y, kind, down, paint_hot, enabled, active);
+        return;
+    }
     if (theme.xp) {
         bool red = kind == HT_CLOSE;
         uint32_t top = red ? 0xE88A6C : 0x4D8DF8, bottom = red ? 0xC4361A : 0x1F57D6;
@@ -571,12 +658,30 @@ void wm_paint_button(int x, int y, int kind, bool down, bool enabled, bool activ
 static void title_button(window_t *w, int x, int y, int kind, bool enabled)
 {
     bool down = held.w == w && held.ht == (kind % 100) && held.inside;
+    paint_hot = hot.w == w && hot.ht == kind % 100;
     wm_paint_button(x, y, kind, down, enabled, w == focus);
+    paint_hot = false;
 }
 
 /* the title bar text, cut short with "..." if it does not fit */
 static void caption_text(int x, int y, int max_w, const char *title, bool active)
 {
+    if (theme.aero) {                       /* dark text glowing on the glass */
+        char buf[80];
+        strlcpy(buf, title, sizeof buf);
+        int n = strlen(buf);
+        while (n > 0 && gfx_text_width(buf) > max_w) {
+            n--;
+            buf[n] = 0;
+            if (n > 3)
+                memcpy(buf + n - 3, "...", 3);
+        }
+        gfx_set_view(0, y - 4, scr_w, TITLE_H + 8);
+        gfx_text_glow(x, 4 + (TITLE_H - FONT_H) / 2, buf, false, active ? COL_BLACK : 0x3A3A3A, COL_WHITE,
+                      active ? 200 : 150);
+        gfx_reset_view();
+        return;
+    }
     if (!theme.xp) {
         gfx_set_view(x, y, MAX(max_w, 0), TITLE_H);
         gfx_text_ellipsis(0, 1, max_w, title, true, active ? theme.title_active_text : theme.title_inactive_text);
@@ -642,11 +747,52 @@ static void xp_frame(int x, int y, int w, int h, int f, bool active)
     gfx_vline(x + f - 1, y + cap, h - cap - f + 1, color_mix(border, COL_WHITE, 60));
 }
 
+/* the Aero look's frame: a soft shadow, then frosted glass tinted with the
+ * scheme's colour, a sheen across the top and fine light and dark edges */
+static void aero_frame(int x, int y, int w, int h, int f, bool active, bool maximized)
+{
+    int top = f + TITLE_H + 1;
+    if (!maximized)
+        gfx_shadow(x, y, w, h, 11, active ? 170 : 110);
+    uint32_t tint = active ? theme.glass : theme.glass_in;
+    int a = active ? theme.glass_alpha : theme.glass_alpha_in;
+    int r = maximized ? 0 : 6;
+    gfx_glass_round(x, y, w, top, tint, a, r, 0);
+    gfx_glass(x, y + top, f, h - top, tint, a);
+    gfx_glass(x + w - f, y + top, f, h - top, tint, a);
+    gfx_glass_round(x + f, y + h - f, w - 2 * f, f, tint, a, 0, 0);
+    /* light from above, and a few soft streaks */
+    gfx_gradient_alpha(x + 2, y + 1, w - 4, 12, COL_WHITE, COL_WHITE, active ? 90 : 60, 0);
+    for (int k = 0; k < 3; k++) {
+        int sx = x + w / 5 + k * w / 4;
+        for (int j = 0; j < top; j++)
+            gfx_fill_alpha(sx - j / 2, y + j, 18 + k * 6, 1, COL_WHITE, active ? 14 : 8);
+    }
+    if (!maximized) {
+        gfx_round_outline_alpha(x, y, w, h, r, 0x0A1420, active ? 190 : 130);
+        gfx_round_outline_alpha(x + 1, y + 1, w - 2, h - 2, MAX(r - 1, 0), COL_WHITE, active ? 110 : 70);
+    }
+    /* the edge around the client area */
+    gfx_rect(x + f - 1, y + top - 1, w - 2 * f + 2, h - top - f + 2, color_mix(tint, 0x0A1420, 140));
+}
+
+/* the caption buttons sit in a group with a dark rim */
+static void aero_button_rim(int x, int y, int w)
+{
+    gfx_round_outline_alpha(x - 1, y - 1, w + 2, BTN_H + 2, 4, 0x0A1828, 200);
+    gfx_round_outline_alpha(x, y, w, BTN_H, 3, COL_WHITE, 70);
+}
+
 /* a frame with a title and no buttons but close: dialog boxes */
 void wm_paint_window(int x, int y, int w, int h, const char *title, int icon, bool active)
 {
     int f = THIN_FRAME;
-    if (theme.xp) {
+    if (theme.aero) {
+        aero_frame(x, y, w, h, f, active, false);
+        gfx_fill(x + f, y + f + TITLE_H + 1, w - 2 * f, h - 2 * f - TITLE_H - 1, theme.face);
+        if (icon != ICON_NONE)
+            icon_draw_small(icon, x + f + 2, y + f + (TITLE_H - 16) / 2);
+    } else if (theme.xp) {
         gfx_fill(x + f, y + f + TITLE_H, w - 2 * f, h - 2 * f - TITLE_H, theme.face);
         xp_frame(x, y, w, h, f, active);
         if (icon != ICON_NONE)
@@ -661,10 +807,17 @@ void wm_paint_window(int x, int y, int w, int h, const char *title, int icon, bo
     int tx = x + f + (icon != ICON_NONE ? (theme.xp ? 23 : 20) : 4);
     caption_text(tx, y + f, bx - 4 - tx, title, active);
     wm_paint_button(bx, by, HT_CLOSE, false, true, active);
+    if (theme.aero)
+        aero_button_rim(bx, by, BTN_W);
 }
 
 void wm_close_button_xy(int x, int y, int w, int *bx, int *by)
 {
+    if (theme.aero) {
+        *bx = x + w - 6 - BTN_W;
+        *by = y + 1;
+        return;
+    }
     *bx = x + w - THIN_FRAME - (theme.xp ? 3 : 2) - BTN_W;
     *by = y + THIN_FRAME + (TITLE_H - BTN_H) / 2;
 }
@@ -677,7 +830,11 @@ static void draw_window(window_t *w)
     bool active = (w == focus) && !sw.on;
     gfx_reset_view();
     int f = frame_of(w), tx = w->x + f, ty = w->y + f, tw = w->w - 2 * f;
-    if (theme.xp) {
+    if (theme.aero) {
+        aero_frame(w->x, w->y, w->w, w->h, f, active, w->maximized);
+        if (w->icon != ICON_NONE)
+            icon_draw_small(w->icon, tx + 1, ty + (TITLE_H - 16) / 2);
+    } else if (theme.xp) {
         gfx_fill(w->x + f, w->y + f + TITLE_H, w->w - 2 * f, w->h - 2 * f - TITLE_H, theme.face);
         xp_frame(w->x, w->y, w->w, w->h, f, active);
         if (w->icon != ICON_NONE)
@@ -689,13 +846,21 @@ static void draw_window(window_t *w)
     }
     int min_x, max_x, close_x;
     title_buttons(w, &min_x, &max_x, &close_x);
-    int by = ty + (TITLE_H - BTN_H) / 2;
+    int by = button_y(w);
     title_button(w, close_x, by, HT_CLOSE, true);
     if (max_x > -1000) {
         title_button(w, max_x, by, w->maximized ? HT_MAX + 100 : HT_MAX, !w->no_maximize);
         title_button(w, min_x, by, HT_MIN, !w->no_minimize);
     }
-    int text_x = tx + (theme.xp ? 23 : 20);
+    if (theme.aero) {
+        int left = max_x > -1000 ? min_x : close_x;
+        if (max_x > -1000) {
+            gfx_fill_alpha(max_x, by, 1, BTN_H, 0x0A1828, 150);
+            gfx_fill_alpha(close_x, by, 1, BTN_H, 0x0A1828, 150);
+        }
+        aero_button_rim(left, by, close_x + BTN_W - left);
+    }
+    int text_x = tx + (theme.aero ? 22 : theme.xp ? 23 : 20);
     int text_right = (min_x > -1000 ? min_x : close_x) - 4;
     caption_text(text_x, ty, text_right - text_x, w->title, active);
 
@@ -726,6 +891,29 @@ static void draw_window(window_t *w)
         w->on_paint(w);
         gfx_reset_view();
     }
+}
+
+/* a picture of a window as it would look on its own (taskbar thumbnails);
+ * buf holds w->w x w->h pixels */
+bool wm_render_window(window_t *w, uint32_t *buf)
+{
+    if (w->w <= 0 || w->h <= 0 || w->minimized)
+        return false;
+    int ox = w->x, oy = w->y;
+    bool max = w->maximized;
+    w->x = 0;
+    w->y = 0;
+    w->maximized = false;
+    update_client(w);
+    gfx_offscreen_begin(buf, w->w, w->h);
+    gfx_fill(0, 0, w->w, w->h, 0x405870);
+    draw_window(w);
+    gfx_offscreen_end();
+    w->x = ox;
+    w->y = oy;
+    w->maximized = max;
+    update_client(w);
+    return true;
 }
 
 static void draw_switcher(void)
@@ -765,9 +953,20 @@ static void draw_all(void)
         update_client(wins[i]);
     desktop_fill(0, 0, scr_w, wm_work_h());
     desktop_draw();
-    for (int i = 0; i < nwins; i++)
-        if (!wins[i]->minimized)
-            draw_window(wins[i]);
+    if (wm_peeking()) {
+        /* Peek: only the windows' outlines, as glass */
+        for (int i = 0; i < nwins; i++)
+            if (!wins[i]->minimized) {
+                window_t *w = wins[i];
+                gfx_glass_round(w->x, w->y, w->w, w->h, COL_WHITE, 40, 6, 6);
+                gfx_round_outline_alpha(w->x, w->y, w->w, w->h, 6, COL_BLACK, 120);
+                gfx_round_outline_alpha(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 5, COL_WHITE, 150);
+            }
+    } else {
+        for (int i = 0; i < nwins; i++)
+            if (!wins[i]->minimized)
+                draw_window(wins[i]);
+    }
     taskbar_draw();
     balloon_draw();
     if (sw.on)
@@ -948,6 +1147,18 @@ static void drag_update(void)
         drag.ny = CLAMP(drag.oy + dy, 0, wm_work_h() - TITLE_H - 8);
         drag.nw = drag.ow;
         drag.nh = drag.oh;
+        /* Aero Snap: to the top edge to fill the screen, to a side for half of it */
+        drag.snap = 0;
+        if (theme.aero && w->resizable && !w->no_maximize) {
+            if (ptr_y <= 1) drag.snap = 1;
+            else if (ptr_x <= 1) drag.snap = 2;
+            else if (ptr_x >= scr_w - 2) drag.snap = 3;
+        }
+        if (drag.snap) {
+            int hw = scr_w / 2;
+            gfx_outline_show(drag.snap == 3 ? hw : 0, 0, drag.snap == 1 ? scr_w : hw, wm_work_h(), 6);
+            return;
+        }
     } else {
         int x1 = drag.ox, y1 = drag.oy, x2 = drag.ox + drag.ow, y2 = drag.oy + drag.oh;
         if (drag.edges & EDGE_L) x1 = MIN(drag.ox + dx, x2 - minw);
@@ -964,7 +1175,25 @@ static void drag_update(void)
 
 static void drag_finish(void)
 {
-    if (drag.mode == DRAG_ACTIVE && drag.w && alive(drag.w)) {
+    if (drag.mode == DRAG_ACTIVE && drag.w && alive(drag.w) && drag.snap) {
+        gfx_outline_hide();
+        window_t *w = drag.w;
+        if (drag.snap == 1) {
+            wm_maximize(w);
+        } else {
+            w->rx = drag.ox;                /* where it goes back to */
+            w->ry = drag.oy;
+            w->rw = drag.ow;
+            w->rh = drag.oh;
+            w->x = drag.snap == 3 ? scr_w / 2 : 0;
+            w->y = 0;
+            w->w = scr_w / 2;
+            w->h = wm_work_h();
+            update_client(w);
+        }
+        drag.snap = 0;
+        dirty = true;
+    } else if (drag.mode == DRAG_ACTIVE && drag.w && alive(drag.w)) {
         gfx_outline_hide();
         window_t *w = drag.w;
         w->x = drag.nx;
@@ -1061,6 +1290,12 @@ static void handle_move(void)
         desktop_move();
         int ht = HT_NONE;
         window_t *w = window_at(ptr_x, ptr_y, &ht, NULL);
+        int hot_ht = w && (ht == HT_MIN || ht == HT_MAX || ht == HT_CLOSE) ? ht : HT_NONE;
+        if (hot.w != (hot_ht ? w : NULL) || hot.ht != hot_ht) {
+            hot.w = hot_ht ? w : NULL;
+            hot.ht = hot_ht;
+            dirty = true;
+        }
         static window_t *hover;
         if (w && w->want_moves && ht == HT_CLIENT && !menu_is_open()) {
             send_mouse(w, EV_MOVE);

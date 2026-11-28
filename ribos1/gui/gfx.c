@@ -730,3 +730,276 @@ void gfx_panic_screen(const char *msg)
     cur_x = cur_y = -100;
     gfx_present();
 }
+
+/* ---- glass, shadows and glow (the Aero look) ------------------------------------- */
+
+static inline uint32_t blend(uint32_t a, uint32_t b, int t)     /* t/256 of b over a */
+{
+    uint32_t rb = ((a & 0xFF00FF) * (256 - t) + (b & 0xFF00FF) * t) >> 8;
+    uint32_t g = ((a & 0x00FF00) * (256 - t) + (b & 0x00FF00) * t) >> 8;
+    return (rb & 0xFF00FF) | (g & 0x00FF00);
+}
+
+/* a box blur of the target, rows y0..y1 and columns x0..x1, radius r, into out
+ * (stride x1 - x0); pixels outside the target repeat the edge */
+static uint32_t *blur_buf, *blur_tmp;
+static int blur_cap;
+
+static bool blur_region(int x0, int y0, int x1, int y1, int r)
+{
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0)
+        return false;
+    int ew = w + 2 * r, eh = h + 2 * r;
+    if (ew * eh > blur_cap) {
+        kfree(blur_buf);
+        kfree(blur_tmp);
+        blur_cap = ew * eh + 4096;
+        blur_buf = kmalloc(blur_cap * 4);
+        blur_tmp = kmalloc(blur_cap * 4);
+        if (!blur_buf || !blur_tmp) {
+            kfree(blur_buf);
+            kfree(blur_tmp);
+            blur_buf = blur_tmp = NULL;
+            blur_cap = 0;
+            return false;
+        }
+    }
+    /* horizontal pass over the extended rows, into blur_tmp (ew x eh, only w wide used) */
+    int div = 2 * r + 1;
+    for (int j = 0; j < eh; j++) {
+        int sy = CLAMP(y0 - r + j, 0, th - 1);
+        const uint32_t *src = tgt + sy * tw;
+        uint32_t sr = 0, sg = 0, sb = 0;
+        for (int k = -r; k <= r; k++) {
+            uint32_t c = src[CLAMP(x0 - r + k, 0, tw - 1)];
+            sr += (c >> 16) & 255, sg += (c >> 8) & 255, sb += c & 255;
+        }
+        uint32_t *o = blur_tmp + j * w;
+        for (int i = 0; i < w; i++) {
+            int cx = x0 + i;
+            /* the window covers x0+i-r .. x0+i+r; it was set up for x0-r */
+            uint32_t c_add = src[CLAMP(cx + r, 0, tw - 1)], c_sub = src[CLAMP(cx - r - 1, 0, tw - 1)];
+            if (i == 0) {
+                sr = sg = sb = 0;
+                for (int k = -r; k <= r; k++) {
+                    uint32_t c = src[CLAMP(cx + k, 0, tw - 1)];
+                    sr += (c >> 16) & 255, sg += (c >> 8) & 255, sb += c & 255;
+                }
+            } else {
+                sr += ((c_add >> 16) & 255) - ((c_sub >> 16) & 255);
+                sg += ((c_add >> 8) & 255) - ((c_sub >> 8) & 255);
+                sb += (c_add & 255) - (c_sub & 255);
+            }
+            o[i] = ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+        }
+    }
+    /* vertical pass into blur_buf (w x h) */
+    for (int i = 0; i < w; i++) {
+        uint32_t sr = 0, sg = 0, sb = 0;
+        for (int k = 0; k < div; k++) {
+            uint32_t c = blur_tmp[k * w + i];
+            sr += (c >> 16) & 255, sg += (c >> 8) & 255, sb += c & 255;
+        }
+        for (int j = 0; j < h; j++) {
+            blur_buf[j * w + i] = ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+            if (j + 1 < h) {
+                uint32_t a = blur_tmp[(j + div) * w + i], s = blur_tmp[j * w + i];
+                sr += ((a >> 16) & 255) - ((s >> 16) & 255);
+                sg += ((a >> 8) & 255) - ((s >> 8) & 255);
+                sb += (a & 255) - (s & 255);
+            }
+        }
+    }
+    return true;
+}
+
+/* how far in a row of a shape rounded at the top (radius rt) and bottom
+ * (radius rb) starts */
+static int round_inset(int j, int h, int rt, int rb)
+{
+    int r = 0, d = 0;
+    if (j < rt)
+        r = rt, d = rt - j;
+    else if (j >= h - rb)
+        r = rb, d = j - (h - rb) + 1;
+    if (!r)
+        return 0;
+    int k = r * r - (r - d) * (r - d);
+    int s = 0;
+    while ((s + 1) * (s + 1) <= k)
+        s++;
+    return r - s;
+}
+
+/* frosted glass: what is behind, blurred and tinted (alpha/256 of tint) */
+void gfx_glass_round(int x, int y, int w, int h, uint32_t tint, int alpha, int rt, int rb)
+{
+    int ax0 = x + vx, ay0 = y + vy;
+    int x0 = MAX(ax0, clip_x0), y0 = MAX(ay0, clip_y0);
+    int x1 = MIN(ax0 + w, clip_x1), y1 = MIN(ay0 + h, clip_y1);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    bool blurred = blur_region(x0, y0, x1, y1, 4);
+    int bw = x1 - x0;
+    for (int j = y0; j < y1; j++) {
+        int in = round_inset(j - ay0, h, rt, rb);
+        uint32_t *row = tgt + j * tw;
+        int from = MAX(x0, ax0 + in), to = MIN(x1, ax0 + w - in);
+        for (int i = from; i < to; i++) {
+            uint32_t c = blurred ? blur_buf[(j - y0) * bw + (i - x0)] : row[i];
+            row[i] = blend(c, tint, alpha);
+        }
+    }
+}
+
+void gfx_glass(int x, int y, int w, int h, uint32_t tint, int alpha) { gfx_glass_round(x, y, w, h, tint, alpha, 0, 0); }
+
+/* alpha/256 of colour c over a rectangle (rounded if r > 0) */
+void gfx_fill_alpha(int x, int y, int w, int h, uint32_t c, int alpha)
+{
+    int ax0 = x + vx, ay0 = y + vy;
+    int x0 = MAX(ax0, clip_x0), y0 = MAX(ay0, clip_y0);
+    int x1 = MIN(ax0 + w, clip_x1), y1 = MIN(ay0 + h, clip_y1);
+    for (int j = y0; j < y1; j++) {
+        uint32_t *row = tgt + j * tw;
+        for (int i = x0; i < x1; i++)
+            row[i] = blend(row[i], c, alpha);
+    }
+}
+
+void gfx_round_alpha(int x, int y, int w, int h, int r, uint32_t c, int alpha)
+{
+    for (int j = 0; j < h; j++) {
+        int in = round_inset(j, h, r, r);
+        gfx_fill_alpha(x + in, y + j, w - 2 * in, 1, c, alpha);
+    }
+}
+
+/* the outline of a rounded rectangle, alpha/256 of c */
+void gfx_round_outline_alpha(int x, int y, int w, int h, int r, uint32_t c, int alpha)
+{
+    int prev = round_inset(0, h, r, r);
+    gfx_fill_alpha(x + prev, y, w - 2 * prev, 1, c, alpha);
+    for (int j = 1; j < h - 1; j++) {
+        int in = round_inset(j, h, r, r);
+        int span = MAX(prev - in, 1);
+        gfx_fill_alpha(x + in, y + j, span, 1, c, alpha);
+        gfx_fill_alpha(x + w - in - span, y + j, span, 1, c, alpha);
+        prev = in;
+    }
+    int last = round_inset(h - 1, h, r, r);
+    gfx_fill_alpha(x + last, y + h - 1, w - 2 * last, 1, c, alpha);
+}
+
+/* a soft shadow around a rectangle, size pixels wide */
+void gfx_shadow(int x, int y, int w, int h, int size, int strength)
+{
+    for (int j = -size; j < h + size; j++) {
+        int dy = j < 0 ? -j : j >= h ? j - h + 1 : 0;
+        int ay = y + j + vy;
+        if (ay < clip_y0 || ay >= clip_y1)
+            continue;
+        uint32_t *row = tgt + ay * tw;
+        for (int i = -size; i < w + size; i++) {
+            int dx = i < 0 ? -i : i >= w ? i - w + 1 : 0;
+            if (!dx && !dy) {
+                i = w - 1;                  /* skip the inside */
+                continue;
+            }
+            int d2 = dx * dx + dy * dy;
+            if (d2 >= size * size)
+                continue;
+            int ax = x + i + vx;
+            if (ax < clip_x0 || ax >= clip_x1)
+                continue;
+            int f = size * size - d2;       /* fades out with distance */
+            int a = strength * f / (size * size);
+            row[ax] = blend(row[ax], 0, a * f / (size * size));
+        }
+    }
+}
+
+/* text with a soft light glow behind it, as on glass title bars */
+void gfx_text_glow(int x, int y, const char *s, bool bold, uint32_t fg, uint32_t glow, int strength)
+{
+    int w = (bold ? gfx_bold_width(s) : gfx_text_width(s)) + 12, h = FONT_H + 10;
+    static uint8_t *mask;
+    static int mask_cap;
+    if (w * h > mask_cap) {
+        kfree(mask);
+        mask_cap = w * h;
+        mask = kmalloc(mask_cap);
+        if (!mask) {
+            mask_cap = 0;
+            return;
+        }
+    }
+    memset(mask, 0, w * h);
+    /* the text's pixels, spread by two in each direction */
+    int cx = 6;
+    for (const char *p = s; *p; p++) {
+        unsigned char ch = *p;
+        if (ch < 32 || ch > 126)
+            ch = '?';
+        const ui_glyph_t *g = &font_ui[bold ? 1 : 0][ch - 32];
+        for (int row = 0; row < FONT_H; row++) {
+            uint16_t bits = g->rows[row];
+            for (int col = 0; bits; col++, bits <<= 1)
+                if (bits & 0x8000)
+                    for (int dy = -3; dy <= 3; dy++)
+                        for (int dx = -4; dx <= 4; dx++) {
+                            int mx = cx + g->xoff + col + dx, my = 5 + row + dy;
+                            int d = dx * dx + dy * dy;
+                            if (mx >= 0 && my >= 0 && mx < w && my < h && d <= 16) {
+                                int v = 255 - d * 14;
+                                if (mask[my * w + mx] < v)
+                                    mask[my * w + mx] = (uint8_t)v;
+                            }
+                        }
+        }
+        cx += g->adv;
+    }
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            int m = mask[j * w + i];
+            if (!m)
+                continue;
+            int ax = x - 6 + i + vx, ay = y - 5 + j + vy;
+            if (ax >= clip_x0 && ax < clip_x1 && ay >= clip_y0 && ay < clip_y1)
+                tgt[ay * tw + ax] = blend(tgt[ay * tw + ax], glow, m * strength / 256);
+        }
+    if (bold)
+        gfx_text_bold(x, y, s, fg);
+    else
+        gfx_text(x, y, s, fg, COL_NONE);
+}
+
+/* a w x h picture of a bigger one (box filter): thumbnails */
+void gfx_blit_scaled(int x, int y, int w, int h, const uint32_t *src, int sw, int sh)
+{
+    if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0)
+        return;
+    for (int j = 0; j < h; j++) {
+        int sy0 = j * sh / h, sy1 = MAX((j + 1) * sh / h, sy0 + 1);
+        for (int i = 0; i < w; i++) {
+            int sx0 = i * sw / w, sx1 = MAX((i + 1) * sw / w, sx0 + 1);
+            uint32_t r = 0, g = 0, b = 0, n = 0;
+            for (int yy = sy0; yy < sy1; yy += 1 + (sy1 - sy0) / 4)
+                for (int xx = sx0; xx < sx1; xx += 1 + (sx1 - sx0) / 4) {
+                    uint32_t c = src[yy * sw + xx];
+                    r += (c >> 16) & 255, g += (c >> 8) & 255, b += c & 255, n++;
+                }
+            gfx_pixel(x + i, y + j, ((r / n) << 16) | ((g / n) << 8) | (b / n));
+        }
+    }
+}
+
+/* a vertical gradient, alpha/256 over what is there */
+void gfx_gradient_alpha(int x, int y, int w, int h, uint32_t top, uint32_t bottom, int a_top, int a_bottom)
+{
+    for (int j = 0; j < h; j++) {
+        int t = h > 1 ? j * 256 / (h - 1) : 0;
+        gfx_fill_alpha(x, y + j, w, 1, blend(top, bottom, t), a_top + (a_bottom - a_top) * t / 256);
+    }
+}

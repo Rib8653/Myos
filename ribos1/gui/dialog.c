@@ -107,7 +107,7 @@ static void button_rect(int i, int *x, int *y)
     *y = dlg.y + dlg.h - BTN_H - 12;
 }
 
-static int client_y(void) { return dlg.y + 3 + TITLE_H + 1; }
+static int client_y(void) { return dlg.y + THIN_FRAME + TITLE_H + 1; }
 
 static void list_rect(int *x, int *y, int *w, int *h)
 {
@@ -235,7 +235,7 @@ void wm_log_off_dialog(void)
 
 void wm_shutdown_dialog(void)
 {
-    if (theme.xp) {
+    if (theme.xp && !theme.aero) {
         wm_turn_off_dialog();
         return;
     }
@@ -657,7 +657,7 @@ void dlg_press(bool dbl)
         finish(B_CANCEL);
         return;
     }
-    if (ui_hit(x, y, dlg.x, dlg.y, dlg.w, 3 + TITLE_H)) {
+    if (ui_hit(x, y, dlg.x, dlg.y, dlg.w, THIN_FRAME + TITLE_H)) {
         dlg.moving = true;
         dlg.move_dx = x - dlg.x;
         dlg.move_dy = y - dlg.y;

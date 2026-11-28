@@ -167,6 +167,8 @@ static void open_level(int level, const menu_t *m, int ax, int ay, int style)
     p->hover = -1;
     p->start = style == POP_START;
     p->xpstart = p->start && theme.xp;
+    if (p->xpstart && theme.aero && level == 0)
+        start_search_clear();
     layout(p, ax, ay, style);
     npop = level + 1;
     wm_invalidate();
@@ -368,6 +370,18 @@ void menu_key(int key)
         return;
     int l = npop - 1;
     popup_t *p = &pop[l];
+    if (npop == 1 && p->xpstart && theme.aero && start_search_key(key)) {
+        /* the search box: the menu was rebuilt; select the first match */
+        p->hover = -1;
+        if (start_query()[0])
+            for (int i = 0; i < p->m->count; i++)
+                if (!(p->m->items[i].flags & (MI_RIGHT | MI_FOOTER | MI_ALLPROG | MI_DISABLED)) && !is_sep(&p->m->items[i])) {
+                    p->hover = i;
+                    break;
+                }
+        wm_invalidate();
+        return;
+    }
     switch (key) {
     case KEY_ESC:
         if (npop > 1)

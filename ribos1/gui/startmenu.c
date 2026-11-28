@@ -46,8 +46,17 @@ static int column_h(const menu_t *m, bool right)
     return h;
 }
 
+static void sa_size(int *w, int *h);
+static void sa_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h);
+static int sa_hit(const menu_t *m, int px, int py);
+static void sa_draw(const menu_t *m, int px, int py, int hover);
+
 void startxp_size(const menu_t *m, int *w, int *h)
 {
+    if (theme.aero) {
+        sa_size(w, h);
+        return;
+    }
     *w = SM_W;
     *h = HEADER_H + MAX(column_h(m, false), column_h(m, true)) + FOOTER_H;
 }
@@ -55,6 +64,10 @@ void startxp_size(const menu_t *m, int *w, int *h)
 /* where item i is, relative to the menu's top-left corner */
 void startxp_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h)
 {
+    if (theme.aero) {
+        sa_item_rect(m, i, x, y, w, h);
+        return;
+    }
     const menu_item_t *it = &m->items[i];
     int body = HEADER_H + MAX(column_h(m, false), column_h(m, true));
     if (it->flags & MI_FOOTER) {
@@ -99,6 +112,8 @@ void startxp_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h)
 
 int startxp_hit(const menu_t *m, int px, int py)
 {
+    if (theme.aero)
+        return sa_hit(m, px, py);
     for (int i = 0; i < m->count; i++) {
         if (is_sep(&m->items[i]))
             continue;
@@ -186,6 +201,10 @@ static void all_programs_arrow(int x, int y)
 
 void startxp_draw(const menu_t *m, int px, int py, int hover)
 {
+    if (theme.aero) {
+        sa_draw(m, px, py, hover);
+        return;
+    }
     int w, h;
     startxp_size(m, &w, &h);
     int body_y = py + HEADER_H, body_h = h - HEADER_H - FOOTER_H;
@@ -259,4 +278,219 @@ void startxp_draw(const menu_t *m, int px, int py, int hover)
             }
         }
     }
+}
+
+/* ---- the Aero look's Start menu ------------------------------------------------------
+ * Programs on a white panel on the left with All Programs and the search box
+ * under it; the user's picture, places and tools on the glass on the right,
+ * with Shut down at the bottom. Typing searches: the left panel then lists
+ * what matches (shell_start_search builds it), and Enter starts the first. */
+
+#define SA_W      410
+#define SA_LEFT   250
+#define SA_M      7
+#define SA_ROW    34
+#define SA_RROW   29
+#define SA_SEARCH 26
+
+static char query[40];
+static int qlen;
+
+const char *start_query(void) { return query; }
+
+static int sa_h(void) { return MIN(470, scr_h - TASKBAR_H - 4); }
+
+static void sa_size(int *w, int *h)
+{
+    *w = SA_W;
+    *h = sa_h();
+}
+
+static int left_bottom(void) { return sa_h() - SA_M - SA_SEARCH - 14; }    /* where the white panel ends */
+
+static void sa_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h)
+{
+    const menu_item_t *it = &m->items[i];
+    int rx = SA_M + SA_LEFT + 8, rw = SA_W - rx - SA_M;
+    if (it->flags & MI_FOOTER) {
+        int k = 0;
+        for (int j = 0; j < i; j++)
+            k += (m->items[j].flags & MI_FOOTER) != 0;
+        *y = sa_h() - SA_M - 26;
+        *h = 24;
+        *w = k == 0 ? 90 : 26;
+        *x = k == 0 ? rx + 2 : rx + 2 + 90 + 2 + (k - 1) * 28;
+        return;
+    }
+    if (it->flags & MI_RIGHT) {
+        int yy = SA_M + 66;
+        for (int j = 0; j < i; j++) {
+            const menu_item_t *o = &m->items[j];
+            if ((o->flags & MI_RIGHT) && !(o->flags & MI_FOOTER))
+                yy += is_sep(o) ? 8 : SA_RROW;
+        }
+        *x = rx;
+        *y = yy;
+        *w = rw;
+        *h = is_sep(it) ? 8 : SA_RROW;
+        return;
+    }
+    if (it->flags & MI_ALLPROG) {
+        *x = SA_M + 4;
+        *y = left_bottom() - 30;
+        *w = SA_LEFT - 8;
+        *h = 28;
+        return;
+    }
+    int yy = SA_M + 6;
+    for (int j = 0; j < i; j++) {
+        const menu_item_t *o = &m->items[j];
+        if (!(o->flags & (MI_RIGHT | MI_FOOTER | MI_ALLPROG)))
+            yy += is_sep(o) ? 9 : SA_ROW;
+    }
+    *x = SA_M + 4;
+    *y = yy;
+    *w = SA_LEFT - 8;
+    *h = is_sep(it) ? 9 : SA_ROW;
+}
+
+static int sa_hit(const menu_t *m, int px, int py)
+{
+    for (int i = 0; i < m->count; i++) {
+        if (is_sep(&m->items[i]) || (m->items[i].flags & MI_DISABLED))
+            continue;
+        int x, y, w, h;
+        sa_item_rect(m, i, &x, &y, &w, &h);
+        if (!(m->items[i].flags & (MI_RIGHT | MI_FOOTER | MI_ALLPROG)) && y + h > left_bottom() - 34)
+            continue;                       /* hidden under All Programs */
+        if (px >= x && px < x + w && py >= y && py < y + h)
+            return i;
+    }
+    return -1;
+}
+
+static void sa_draw(const menu_t *m, int px, int py, int hover)
+{
+    int w, h;
+    sa_size(&w, &h);
+    /* glass all round, then the white panel */
+    gfx_shadow(px, py, w, h, 10, 150);
+    gfx_glass_round(px, py, w, h, theme.glass, 150, 6, 6);
+    gfx_gradient_alpha(px + 1, py + 1, w - 2, 30, COL_WHITE, COL_WHITE, 70, 0);
+    gfx_round_outline_alpha(px, py, w, h, 6, 0x0A1420, 210);
+    gfx_round_outline_alpha(px + 1, py + 1, w - 2, h - 2, 5, COL_WHITE, 90);
+    int lb = left_bottom();
+    gfx_fill(px + SA_M, py + SA_M, SA_LEFT, lb - SA_M, COL_WHITE);
+    gfx_rect(px + SA_M - 1, py + SA_M - 1, SA_LEFT + 2, lb - SA_M + 2, 0x52637A);
+    /* the search box */
+    int sx = px + SA_M + 6, sy = py + lb + 10, sw = SA_LEFT - 12;
+    gfx_fill(sx, sy, sw, SA_SEARCH - 4, COL_WHITE);
+    gfx_rect(sx - 1, sy - 1, sw + 2, SA_SEARCH - 2, 0x8A9AB0);
+    if (qlen) {
+        gfx_text(sx + 6, sy + 3, query, COL_BLACK, COL_NONE);
+        gfx_vline(sx + 7 + gfx_text_width(query), sy + 3, FONT_H - 2, COL_BLACK);
+    } else {
+        gfx_text(sx + 6, sy + 3, "Search programs and files", 0x6D6D6D, COL_NONE);
+    }
+    icon_draw_small(ICON_FIND, sx + sw - 20, sy + 3);
+    /* the user's picture, framed, at the top right */
+    int rx = px + SA_M + SA_LEFT + 8, rw = w - (rx - px) - SA_M;
+    int pic = 48, pxx = rx + (rw - pic) / 2;
+    gfx_round_alpha(pxx - 5, py + 6, pic + 10, pic + 10, 5, COL_WHITE, 120);
+    gfx_round_outline_alpha(pxx - 5, py + 6, pic + 10, pic + 10, 5, 0x0A1420, 180);
+    user_picture(pxx, py + 11, pic, current_user_picture());
+
+    for (int i = 0; i < m->count; i++) {
+        const menu_item_t *it = &m->items[i];
+        int x, y, iw, ih;
+        sa_item_rect(m, i, &x, &y, &iw, &ih);
+        x += px;
+        y += py;
+        bool hot = i == hover;
+        bool right = it->flags & MI_RIGHT, footer = it->flags & MI_FOOTER;
+        if (!right && !footer && !(it->flags & MI_ALLPROG) && y + ih > py + lb - 34)
+            continue;
+        if (is_sep(it)) {
+            if (right)
+                gfx_fill_alpha(x + 6, y + 4, iw - 12, 1, COL_WHITE, 90);
+            else
+                gfx_hline(x + 8, y + 4, iw - 16, 0xD6E0EC);
+            continue;
+        }
+        char a[64], b[64];
+        split(it->label, a, b);
+        if (footer) {
+            /* Shut down, and a small button with an arrow */
+            gfx_round_alpha(x, y, iw, ih, 3, hot ? 0x7FC4FF : COL_WHITE, hot ? 120 : 50);
+            gfx_gradient_alpha(x + 1, y + 1, iw - 2, ih / 2, COL_WHITE, COL_WHITE, 80, 20);
+            gfx_round_outline_alpha(x, y, iw, ih, 3, 0x0A1420, 200);
+            gfx_round_outline_alpha(x + 1, y + 1, iw - 2, ih - 2, 2, COL_WHITE, 90);
+            if (iw > 40)
+                gfx_text_glow(x + (iw - gfx_text_width(a)) / 2, y + (ih - FONT_H) / 2, a, false, COL_WHITE, 0x10203A, 120);
+            else
+                ui_arrow(x + iw / 2, y + ih / 2 - 1, 3, COL_WHITE);
+            continue;
+        }
+        if (right) {
+            if (hot) {
+                gfx_round_alpha(x + 2, y + 1, iw - 4, ih - 2, 3, COL_WHITE, 60);
+                gfx_round_outline_alpha(x + 2, y + 1, iw - 4, ih - 2, 3, COL_WHITE, 120);
+            }
+            gfx_text_glow(x + 12, y + (ih - FONT_H) / 2, a, false, COL_WHITE, 0x10203A, 140);
+            if (it->sub)
+                ui_arrow(x + iw - 12, y + ih / 2 - 1, 3, COL_WHITE);
+            continue;
+        }
+        if (hot && !(it->flags & MI_DISABLED)) {
+            gfx_round_alpha(x + 2, y + 1, iw - 4, ih - 2, 3, 0xDCEBFC, 255);
+            gfx_round_outline_alpha(x + 2, y + 1, iw - 4, ih - 2, 3, 0x7DA2CE, 255);
+        }
+        if (it->flags & MI_ALLPROG) {
+            ui_arrow(x + 16, y + ih / 2 - 1, 3, COL_BLACK);
+            gfx_text(x + 30, y + (ih - FONT_H) / 2, a, COL_BLACK, COL_NONE);
+            continue;
+        }
+        if (it->flags & MI_DISABLED) {
+            gfx_text(x + 12, y + (ih - FONT_H) / 2, a, 0x6D6D6D, COL_NONE);
+            continue;
+        }
+        if (it->icon != ICON_NONE)
+            icon_draw(it->icon, x + 6, y + (ih - 32) / 2);
+        if (b[0]) {
+            gfx_text(x + 46, y + ih / 2 - FONT_H + 1, a, COL_BLACK, COL_NONE);
+            gfx_text(x + 46, y + ih / 2, b, 0x6D6D6D, COL_NONE);
+        } else {
+            gfx_text(x + 46, y + (ih - FONT_H) / 2, a, COL_BLACK, COL_NONE);
+        }
+        if (it->sub)
+            ui_arrow(x + iw - 12, y + ih / 2 - 1, 3, COL_BLACK);
+    }
+}
+
+/* typing in the Start menu: true if the key was the search box's */
+bool start_search_key(int key)
+{
+    if (key == KEY_BACKSPACE) {
+        if (!qlen)
+            return true;
+        query[--qlen] = 0;
+    } else if (key == KEY_ESC) {
+        if (!qlen)
+            return false;
+        qlen = 0;
+        query[0] = 0;
+    } else if (key >= 32 && key < 127 && qlen < (int)sizeof query - 1) {
+        query[qlen++] = (char)key;
+        query[qlen] = 0;
+    } else {
+        return false;
+    }
+    shell_start_search(query);
+    return true;
+}
+
+void start_search_clear(void)
+{
+    qlen = 0;
+    query[0] = 0;
 }

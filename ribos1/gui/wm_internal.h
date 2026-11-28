@@ -1,6 +1,7 @@
 /* RibOS - what the parts of the window manager share with each other. */
 #pragma once
 #include "gui.h"
+#include "apps.h"
 
 extern int ptr_x, ptr_y, ptr_buttons;          /* the mouse */
 int  wm_work_h(void);                          /* screen height above the taskbar */
@@ -30,6 +31,7 @@ enum {
     CMD_DESK_PROPS, CMD_DESK_OPEN, CMD_DESK_EXPLORE, CMD_DESK_DELETE, CMD_DESK_RENAME,
     CMD_DESK_ITEM_PROPS, CMD_DESK_EMPTY_TRASH,
     CMD_START_LOGOFF, CMD_START_DOCS, CMD_START_COMPUTER, CMD_START_NETWORK, CMD_START_TASKMGR,
+    CMD_START_PICTURES, CMD_START_MUSIC, CMD_START_USER,
     CMD_START_PROG, CMD_START_PROG_END = CMD_START_PROG + 32,
     CMD_SHELL_LAST
 };
@@ -57,6 +59,10 @@ void startxp_size(const menu_t *m, int *w, int *h);
 void startxp_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h);
 int  startxp_hit(const menu_t *m, int px, int py);
 void startxp_draw(const menu_t *m, int px, int py, int hover);
+bool start_search_key(int key);                /* the Aero Start menu's search box */
+void start_search_clear(void);
+const char *start_query(void);
+const menu_t *shell_start_search(const char *query);   /* shell.c: rebuild the Start menu */
 
 /* logon.c: users and the Welcome screen */
 const char *current_user_name(void);
@@ -86,6 +92,8 @@ void taskbar_tick(void);
 void taskbar_hover(uint32_t now);
 void taskbar_button_rect(window_t *w, int *x, int *y, int *bw, int *bh);
 void tooltip_draw(void);
+bool wm_peeking(void);                         /* Show desktop: windows see-through */
+bool wm_render_window(window_t *w, uint32_t *buf);
 void tooltip_hide(void);
 void start_menu_open(void);
 

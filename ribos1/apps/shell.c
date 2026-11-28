@@ -62,18 +62,21 @@ static char sample_names[MAX_SAMPLES][FS_NAME_MAX + 1];
 static int nsamples;
 static menu_item_t sample_items[MAX_SAMPLES];
 static menu_t samples_menu = { "", sample_items, 0 };
-static menu_item_t xp_access_items[8], xp_games_items[3], xp_all_items[10], xp_items[20];
-static menu_t xp_access_menu = { "", xp_access_items, 8 };
+static menu_item_t xp_access_items[16], xp_games_items[3], xp_all_items[16], xp_items[32];
+static menu_t xp_access_menu = { "", xp_access_items, 16 };
 static menu_t xp_games_menu = { "", xp_games_items, 3 };
 static menu_t xp_all_menu = { "", xp_all_items, 0 };
 static menu_t xp_menu = { "", xp_items, 0 };
 
-static void load_samples(void)
+static menu_item_t winsample_items[MAX_SAMPLES];
+static menu_t winsamples_menu = { "", winsample_items, 0 };
+
+/* the programs in one folder: their menu items, numbered from nsamples on */
+static int add_samples(const char *dir, menu_item_t *items, int icon)
 {
     file_t *list[MAX_SAMPLES];
-    int n = fs_list(PROGRAMS_DIR, list, MAX_SAMPLES, false);
-    nsamples = 0;
-    for (int i = 0; i < n; i++) {
+    int n = fs_list(dir, list, MAX_SAMPLES, false), count = 0;
+    for (int i = 0; i < n && nsamples < MAX_SAMPLES; i++) {
         const char *base = fs_basename(list[i]->name), *dot = strrchr(base, '.');
         if (list[i]->dir || !dot || strcasecmp(dot, ".exe"))
             continue;
@@ -81,12 +84,19 @@ static void load_samples(void)
         size_t len = MIN((size_t)(dot - base), (size_t)FS_NAME_MAX);
         memcpy(sample_names[nsamples], base, len);
         sample_names[nsamples][len] = 0;
-        sample_items[nsamples] = (menu_item_t){ sample_names[nsamples], CMD_START_PROG + nsamples, NULL, ICON_APP, 0 };
+        items[count++] = (menu_item_t){ sample_names[nsamples], CMD_START_PROG + nsamples, NULL, icon, 0 };
         nsamples++;
     }
-    if (!nsamples)
-        sample_items[nsamples++] = (menu_item_t){ "(Empty)", 0, NULL, ICON_NONE, MI_DISABLED };
-    samples_menu.count = nsamples;
+    if (!count)
+        items[count++] = (menu_item_t){ "(Empty)", 0, NULL, ICON_NONE, MI_DISABLED };
+    return count;
+}
+
+static void load_samples(void)
+{
+    nsamples = 0;
+    samples_menu.count = add_samples(PROGRAMS_DIR, sample_items, ICON_APP);
+    winsamples_menu.count = add_samples(WIN_PROGRAMS_DIR, winsample_items, ICON_EXE);
 }
 
 static const menu_t *xp_start_menu(void)
@@ -109,6 +119,7 @@ static const menu_t *xp_start_menu(void)
     xp_all_items[n++] = (menu_item_t){ "Accessories", 0, &xp_access_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "Games", 0, &xp_games_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "RibOS Samples", 0, &samples_menu, ICON_PROGRAMS, 0 };
+    xp_all_items[n++] = (menu_item_t){ "Windows Samples", 0, &winsamples_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, 0 };
     xp_all_items[n++] = app_item("TERMINAL.EXE");
     xp_all_items[n++] = app_item("EXPLORER.EXE");
@@ -153,6 +164,90 @@ static const menu_t *xp_start_menu(void)
     return &xp_menu;
 }
 
+/* ---- the Aero look's Start menu (gui/startmenu.c draws it) --------------------------- */
+
+static int add_app(menu_item_t *items, int n, const char *file, const char *label)
+{
+    const app_t *a = app_find(file);
+    if (!a)
+        return n;
+    items[n] = app_item(file);
+    if (label)
+        items[n].label = label;
+    return n + 1;
+}
+
+static bool matches(const char *text, const char *q)
+{
+    size_t n = strlen(q);
+    for (const char *t = text; *t; t++)
+        if ((t == text || t[-1] == ' ' || t[-1] == '/') && !strncasecmp(t, q, n))
+            return true;
+    return false;
+}
+
+static void aero_fill_menu(const char *q)
+{
+    load_samples();
+    int n = 0;
+    if (!q || !*q) {
+        n = add_app(xp_items, n, "IEXPLORE.EXE", "Internet Explorer");
+        n = add_app(xp_items, n, "TERMINAL.EXE", NULL);
+        if (n)
+            xp_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, 0 };
+        n = add_app(xp_items, n, "STICKY.EXE", NULL);
+        n = add_app(xp_items, n, "SNIP.EXE", NULL);
+        n = add_app(xp_items, n, "PAINT.EXE", NULL);
+        n = add_app(xp_items, n, "CALC.EXE", NULL);
+        n = add_app(xp_items, n, "WORDPAD.EXE", NULL);
+        n = add_app(xp_items, n, "PATIENCE.EXE", NULL);
+        n = add_app(xp_items, n, "NOTEPAD.EXE", NULL);
+    } else {
+        /* programs whose name, file or description has a word starting with what was typed */
+        for (int i = 0; i < app_count && n < 9; i++) {
+            const app_t *a = &app_table[i];
+            char file[16];
+            strlcpy(file, a->file, sizeof file);
+            char *dot = strchr(file, '.');
+            if (dot)
+                *dot = 0;
+            if (matches(a->name, q) || !strncasecmp(file, q, strlen(q)) || matches(a->description, q))
+                xp_items[n++] = app_item(a->file);
+        }
+        for (int i = 0; i < nsamples && n < 9; i++)
+            if (matches(sample_names[i], q))
+                xp_items[n++] = (menu_item_t){ sample_names[i], CMD_START_PROG + i, NULL,
+                                               strstr(sample_paths[i], "Windows") ? ICON_EXE : ICON_APP, 0 };
+        for (int i = 0; i < nrecent && n < 9; i++)
+            if (matches(fs_basename(recent[i]), q))
+                xp_items[n++] = (menu_item_t){ fs_basename(recent[i]), CMD_START_DOC + i, NULL, app_file_icon(recent[i]), 0 };
+        if (!n)
+            xp_items[n++] = (menu_item_t){ "No items match your search.", 0, NULL, ICON_NONE, MI_DISABLED };
+    }
+    xp_items[n++] = (menu_item_t){ "All Programs", 0, &xp_all_menu, ICON_NONE, MI_ALLPROG };
+    xp_items[n++] = (menu_item_t){ current_user_name(), CMD_START_USER, NULL, ICON_DOCUMENTS, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Documents", CMD_START_DOCS, NULL, ICON_DOCUMENTS, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Pictures", CMD_START_PICTURES, NULL, ICON_PICTURES, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Music", CMD_START_MUSIC, NULL, ICON_MUSIC, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Games", 0, &xp_games_menu, ICON_GAMES, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Recent Items", 0, &docs_menu, ICON_DOCUMENTS, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Computer", CMD_START_COMPUTER, NULL, ICON_COMPUTER, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Control Panel", CMD_START_CONTROL, NULL, ICON_CONTROL, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Network", CMD_START_NETWORK, NULL, ICON_NETHOOD, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Help and Support", CMD_START_HELP, NULL, ICON_HELP, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Run...", CMD_START_RUN, NULL, ICON_RUN, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Shut down", CMD_START_SHUTDOWN, NULL, ICON_POWER, MI_FOOTER };
+    xp_items[n++] = (menu_item_t){ "Log off", CMD_START_LOGOFF, NULL, ICON_KEY, MI_FOOTER };
+    xp_menu.count = n;
+}
+
+const menu_t *shell_start_search(const char *q)
+{
+    aero_fill_menu(q);
+    return &xp_menu;
+}
+
 const menu_t *shell_start_menu(void)
 {
     games_items[0] = app_item("MINES.EXE");
@@ -176,6 +271,12 @@ const menu_t *shell_start_menu(void)
         for (int i = 0; i < nrecent; i++)
             docs_items[i] = (menu_item_t){ fs_basename(recent[i]), CMD_START_DOC + i, NULL, app_file_icon(recent[i]), 0 };
         docs_menu.count = nrecent;
+    }
+    if (theme.aero) {
+        xp_start_menu();                    /* for All Programs and its submenus */
+        start_search_clear();
+        aero_fill_menu("");
+        return &xp_menu;
     }
     if (theme.xp)
         return xp_start_menu();
@@ -264,8 +365,11 @@ void shell_command(int cmd)
         return;
     }
     switch (cmd) {
-    case CMD_START_LOGOFF:    wm_log_off_dialog(); break;
-    case CMD_START_DOCS:      explorer_open("Documents"); break;
+    case CMD_START_LOGOFF:    if (theme.aero) wm_log_off(); else wm_log_off_dialog(); break;
+    case CMD_START_DOCS:
+    case CMD_START_USER:      explorer_open("Documents"); break;
+    case CMD_START_PICTURES:  fs_mkdir("Documents/Pictures"); explorer_open("Documents/Pictures"); break;
+    case CMD_START_MUSIC:     fs_mkdir("Documents/Music"); explorer_open("Documents/Music"); break;
     case CMD_START_COMPUTER:  app_run("EXPLORER.EXE", "Computer"); break;
     case CMD_START_NETWORK:   app_run("NETWORK.EXE", NULL); break;
     case CMD_START_TASKMGR:   app_run("TASKMGR.EXE", NULL); break;

@@ -262,9 +262,8 @@ shot 01-desktop
 key esc
 key ctrl-esc
 wait 1
-key r
-wait 1
 keys terminal
+wait 1
 key ret
 wait 1
 keys ipconfig
