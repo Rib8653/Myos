@@ -1,40 +1,47 @@
-# RibOS 7: an operating system written from scratch
+# RibOS 10: an operating system written from scratch
 
 RibOS is a small graphical operating system with its **own kernel, drivers,
 network stack, file system and windowing system**. Nothing comes from Linux
 or any other OS. It follows the path Windows took: 1.0 had tiled windows,
 3.1 overlapping ones, 95 the taskbar and Explorer, XP user accounts and a
-graphical Setup. **RibOS 7** adds:
+graphical Setup, 7 Aero and Windows programs. **RibOS 10** adds:
 
-* **Aero**: window frames, the taskbar and the Start menu are frosted
-  glass (what is behind them, blurred and tinted), with soft shadows and
-  glowing titles. **Snap** (drag a window to the top edge to fill the
-  screen, or to a side for half of it), **Peek** (rest the pointer on the
-  far right of the taskbar to see through every window) and **window
-  pictures** above the taskbar buttons.
-* A **taskbar** with the round Start button and a big button for each
-  pinned or running program, and a **Start menu** with a search box that
-  finds programs as you type.
-* **Windows programs**: RibOS loads real Windows `.exe` files made for
-  **ARM64**, with its own `kernel32.dll`, `user32.dll`, `gdi32.dll` and
-  `msvcrt.dll` (see [win32/README.md](win32/README.md)).
-* **Internet Explorer**, on RibOS's new **TCP**: HTTP pages with links,
-  forms, lists and tables, redirects, and downloads.
-* New accessories: **Sticky Notes**, the **Snipping Tool**, **WordPad**
-  (bold, underline, sizes, colours, alignment, Rich Text files), **Desktop
-  Gadgets** (clock, CPU meter, calendar) and a **Photo Viewer**.
+* **A kernel that runs on DLLs and EXEs.** The kernel loads its drivers from
+  **`.sys` files** in `C:\Windows\System32\drivers`: PE files like Windows
+  drivers, which import what they need from `ntoskrnl.exe` (the kernel's
+  export table: `DbgPrint`, `ExAllocatePool2`, ... and RibOS's own virtio and
+  network functions) and start at `DriverEntry`. The network card's driver,
+  `virtio_net.sys`, is one. `DRIVERQUERY` lists them.
+* **x64 Windows programs**, as well as ARM64 ones. An x64 `.exe` is loaded
+  into memory the processor refuses to execute; when the program's code is
+  reached, the kernel hands it to **`ribx64.dll`**, RibOS's x64 interpreter,
+  which runs it instruction by instruction and calls RibOS's ARM64 DLLs for
+  what it imports. See [win32/README.md](win32/README.md).
+* RibOS's own **Windows programs in System32**: `winver.exe` and
+  `systeminfo.exe`. RibOS reports itself to programs as Windows 10.0
+  (build 19045).
+* **The flat look**: thin window borders and wide caption buttons, a dark
+  taskbar with a **search box**, a **Start menu** with a rail of places, a
+  program list and **tiles**, a **lock screen** and a sign-in screen.
+* **A full installer**: RibOS Setup (language, Install now, license, type of
+  installation, a drive table, a status list while it copies) and, after the
+  restart, **first-run questions** (time zone, keyboard, account, password,
+  picture, PC name).
 
-The XP look and the 95 ("Classic") look are still in Control Panel >
-Display.
+Snap, Peek, Internet Explorer, WordPad, Sticky Notes and the other RibOS 7
+programs are still here, and so are the Aero, XP and Classic looks
+(Control Panel > Display).
 
 It runs on **arm64**, including as a bootable ISO for **UTM on Apple silicon
 Macs**, and on **32-bit x86 PCs**.
 
-![RibOS 7: Aero, the Start menu and its search](docs/desktop.png)
+![RibOS 10: the Start menu with tiles, and the taskbar's search box](docs/desktop.png)
 
-![Internet Explorer, WordPad, Sticky Notes and Gadgets](docs/apps.png)
+![x64 Windows programs run by ribx64.dll, next to winver and DRIVERQUERY](docs/windows.png)
 
-![Windows programs: a Win32 GUI demo and Snake, both ARM64 .exe files](docs/windows.png)
+![Setup and the first-run questions](docs/setup.png)
+
+![Internet Explorer, WordPad, Sticky Notes and Gadgets (in the Aero look)](docs/apps.png)
 
 This lives next to the Debian-based RibOS distribution in this repository
 but shares no code with it.
@@ -47,18 +54,21 @@ but shares no code with it.
   mode (EL0), each in its own address space, with preemptive time slices.
   On x86 it boots through Multiboot (no user-mode programs there yet).
 * **Program loader** (`kernel/proc.c`): RibOS programs (static ELF, see
-  [programs/README.md](programs/README.md)) and Windows programs (PE, ARM64,
-  see `kernel/pe.c`) loaded from the disk.
+  [programs/README.md](programs/README.md)) and Windows programs (PE, ARM64
+  and x64, see `kernel/pe.c`) loaded from the disk.
+* **Driver loader** (`kernel/ntos.c`): `.sys` drivers (PE, ARM64) loaded
+  into the kernel at start-up and linked against its export table.
 * **Drivers (arm64)**: UEFI hand-over, ACPI and device tree, PCI Express,
   USB 3 (xHCI) with keyboards, mice, tablets and USB storage, virtio (GPU,
-  keyboard, tablet, network, disk), ramfb, PL011, PL031, PSCI.
+  keyboard, tablet, disk), ramfb, PL011, PL031, PSCI; the virtio network
+  card's driver is `virtio_net.sys` (`win32/drivers/`).
 * **Drivers (x86)**: PCI, Bochs VGA or VESA, PS/2 keyboard and mouse, IDE,
   Intel e1000, Realtek RTL8139, CMOS clock.
 * **Network stack**: Ethernet, ARP, IPv4, ICMP, UDP, **TCP**, DHCP and DNS.
 * **File system (RibFS)**: files and folders with long names, kept in memory
   and saved to the disk after every change; deleted files wait in the Trash.
   Setup puts it on its own GPT partition.
-* **Window manager**: Aero, XP and Classic looks; taskbar, Start menu,
+* **Window manager**: RibOS 10, Aero, XP and Classic looks; taskbar, Start menu,
   overlapping windows, right-click menus, desktop icons, Alt+Tab, dialogs,
   wallpapers and screen savers; user accounts and a log-on screen.
 * **Programs**: Internet Explorer, Explorer, Control Panel, Find, Help,
@@ -68,18 +78,21 @@ but shares no code with it.
 
 ## Installing on a UTM virtual machine
 
-When RibOS starts from its CD it opens Setup. Choose **Try RibOS** to use it
-from the CD, or **Install RibOS** to put it on the VM's hard disk:
+When RibOS starts from its CD it opens RibOS Setup. Click **Next**, then
+**Install now** to put RibOS on the VM's hard disk, or **Try RibOS without
+installing** to use it from the CD:
 
 1. Give the VM a disk first (Settings > Drives > New Drive, VirtIO, 1 GB is
    plenty).
-2. In Setup, accept the license, choose the disk, then type your name (and
-   a password, if you want one) and pick your time zone.
-3. Setup partitions the disk: a small EFI boot partition and a RibOS
+2. In Setup, accept the license terms, choose **Custom**, and choose the
+   drive.
+3. Setup partitions the drive: a small EFI boot partition and a RibOS
    partition for your files. It then copies RibOS onto it.
-4. Eject the CD (the CD/DVD button in UTM's toolbar) and click Restart. The
-   VM now starts RibOS from its disk, shows the log-on screen, and keeps
-   your files between sessions.
+4. Eject the CD (the CD/DVD button in UTM's toolbar) and click **Restart
+   now**. The VM starts RibOS from its disk and asks the first-run
+   questions: time zone, keyboard, your name, a password (or Skip), a
+   picture and the PC's name. Then it goes to the desktop. Next time it
+   starts on the lock screen: press a key, type your password.
 
 To browse the web, keep UTM's network on its default ("Shared Network").
 Internet Explorer opens `http://` pages. It can't open secure `https://`
@@ -140,21 +153,27 @@ make ARCH=x86 iso      # build/x86/ribos1.iso, bootable with GRUB (BIOS)
 
 ## Using RibOS
 
-* Click the round **Start** button (or press the logo key, or Ctrl+Esc) and
-  type to search: Enter starts the first program found.
+* Click **Start** (or press the logo key, or Ctrl+Esc), or click the
+  search box next to it, and type: Enter starts the first program found.
+  The rail on Start's left edge has your account, Documents, Pictures,
+  Settings and Power (Sign out, Shut down).
 * The taskbar keeps **Internet Explorer**, **Explorer** and the **Command
   Prompt** pinned. Rest the pointer on a button to see its window.
 * Drag a window to the **top** of the screen to maximize it, or to the
-  **left** or **right** edge to fill half the screen.
+  **left** or **right** edge to fill half the screen. Resize a window from
+  just outside its thin border.
 * Double-click Windows programs (`.exe`) in Explorer, or type their names in
-  the Command Prompt: `winhello`, `snake`.
-* **Control Panel > Display** changes the colour scheme (five Aero glass
-  colours, XP and Classic), wallpaper and screen saver.
+  the Command Prompt: `winhello`, `snake`, `winver`, `systeminfo`. The x64
+  builds of the samples are in `C:\Program Files (x64)\Windows Samples`
+  and in Start > All apps > Windows Samples (x64).
+* **Control Panel > Display** changes the colour scheme (six RibOS 10
+  schemes, five Aero glass colours, XP and Classic), wallpaper and screen
+  saver.
 * Keyboard: Alt+Tab switches windows, Alt+F4 closes one, Ctrl+Alt+Del opens
   Task Manager, F2 renames a file.
 
 Command Prompt commands (type `HELP`): `DIR`, `CD`, `MD`, `TYPE`, `COPY`,
-`DEL`, `START`, `MEM`, `DEVICES`, `DISKS`, `IPCONFIG`, `PING`, `NSLOOKUP`,
+`DEL`, `START`, `MEM`, `DEVICES`, `DRIVERQUERY`, `DISKS`, `IPCONFIG`, `PING`, `NSLOOKUP`,
 `ARP`, `TIME`, `VER`, `SHUTDOWN`, and the name of any program.
 
 ## Testing
@@ -162,8 +181,10 @@ Command Prompt commands (type `HELP`): `DIR`, `CD`, `MD`, `TYPE`, `COPY`,
 ```bash
 make test             # arm64: boot headless, search the Start menu, open the Command Prompt, ping
 make test-iso         # arm64: the same, booting the ISO through UEFI with UTM-like hardware
-make test-install     # arm64: Setup onto a blank disk, then start from the disk and log on
+make test-install     # arm64: Setup onto a blank disk, then start from the disk: first-run questions,
+                      #        sign out, sign in
 make test-windows     # arm64: run the sample Windows programs and check what they print and draw
+make test-x64         # arm64: run the x64 builds of the samples through ribx64.dll
 make ARCH=x86 test
 ```
 
@@ -174,9 +195,10 @@ moves and clicks the mouse, and saves screenshots to `build/<arch>/test*/`.
 
 ```
 include/         shared headers: kernel.h, drivers.h, gui.h, net.h, fs.h, apps.h,
-                 abi.h (system calls), proc.h, pe.h
+                 abi.h (system calls), proc.h, pe.h, ntos.h
 kernel/          kmain.c, mm.c (heap), proc.c (processes, system calls),
-                 pe.c (Windows program loader), install.c (Setup's disk work)
+                 pe.c (Windows program loader), ntos.c (.sys driver loader),
+                 install.c (Setup's disk work)
 lib/             string functions, printf, maths
 arch/arm64/      boot, UEFI, MMU, exceptions, user mode (user.c, user.S)
 arch/x86/        boot, CPU, interrupts, paging, timer
@@ -188,17 +210,23 @@ gui/             gfx.c (drawing, glass, shadows), wm.c (window manager), taskbar
                  setup.c, splash.c, icons.c, fonts
 apps/            the programs; registry.c lists them
 programs/        RibOS programs (ELF) and their SDK
-win32/           the Windows layer: dll/ (kernel32, user32, gdi32, msvcrt),
-                 include/ (windows.h ...), crt/, samples/
+win32/           the Windows layer: dll/ (kernel32, user32, gdi32, msvcrt, ribx64),
+                 include/ (windows.h ...), crt/, samples/, system/ (winver,
+                 systeminfo), ddk/ (ntddk.h, ntoskrnl.def), drivers/ (virtio_net)
 tools/           qemu-test.py, mkblob.py, mkdisk.py, font converters
 ```
 
 ## Current limits
 
-* Windows programs must be built for **ARM64**; x64 and x86 programs can't
-  run (that would need an x86 emulator). Only part of the Windows API is
+* **"Native" x64 isn't possible here**: a Mac's processor (and RibOS's arm64
+  build) is ARM64, so x64 programs are interpreted by `ribx64.dll`, which
+  is much slower than running ARM64 programs (Mandelbrot takes about ten
+  seconds). It has the common integer, SSE and SSE2 instructions, not AVX
+  or x87. 32-bit x86 programs can't run. Only part of the Windows API is
   there (see [win32/README.md](win32/README.md)): no threads, no menus of
   their own, no dialog resources, no COM, no DirectX.
+* Drivers get RibOS's small kernel API, not Windows': a driver written for
+  Windows has to be ported (no IRPs, no Plug and Play, no WDM).
 * Internet Explorer has no TLS (no `https`), no pictures, no JavaScript and
   no CSS layout.
 * One CPU core; no sound.

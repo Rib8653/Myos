@@ -349,6 +349,8 @@ test-x64: $(TARGET)
 	grep -q "WinHello.exe (pid [0-9]*) ended, code 0" $(OUT)/test-x64/serial.log
 	grep -q "started Mandelbrot.exe" $(OUT)/test-x64/serial.log
 	grep -q "started Win32 Demo.exe" $(OUT)/test-x64/serial.log
+	grep -q "ntos: virtio_net.sys .*Running" $(OUT)/test-x64/serial.log
+	grep -q "started winver.exe" $(OUT)/test-x64/serial.log
 	! grep -q "crashed" $(OUT)/test-x64/serial.log
 	@echo "PASSED: the Windows programs ran"
 

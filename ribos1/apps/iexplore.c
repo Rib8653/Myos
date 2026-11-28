@@ -35,7 +35,7 @@ static uint32_t hex_value(const char *s)
     return v;
 }
 
-#define USER_AGENT "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1; RibOS 7; Internet Explorer)"
+#define USER_AGENT "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 10.0; RibOS 10; Internet Explorer)"
 
 enum { CMD_HOME = 1, CMD_BACK, CMD_FORWARD, CMD_RELOAD, CMD_STOP, CMD_SOURCE, CMD_ADDRESS, CMD_SAVE, CMD_EXIT,
        CMD_ABOUT, CMD_FAV = 50 };
@@ -1184,7 +1184,7 @@ static void show_message(window_t *w, const char *title, const char *body)
 static const char home_page[] =
     "<html><head><title>RibOS Home Page</title></head><body>"
     "<h1>Welcome to the Internet</h1>"
-    "<p>This is <b>Internet Explorer for RibOS 7</b>. It opens web pages over plain HTTP. Type an address in the "
+    "<p>This is <b>Internet Explorer for RibOS 10</b>. It opens web pages over plain HTTP. Type an address in the "
     "bar above, or search the web here:</p>"
     "<form action=\"http://frogfind.com/\" method=\"get\"><input type=\"text\" name=\"q\" size=\"34\"> "
     "<input type=\"submit\" value=\"Search with FrogFind\"></form>"
@@ -2062,7 +2062,7 @@ static void command(window_t *w, int cmd)
     case CMD_EXIT: wm_close(w); break;
     case CMD_ABOUT:
         wm_message_icon("About Internet Explorer",
-                        "Internet Explorer for RibOS 7\n\nA web browser written from scratch for RibOS: HTTP over "
+                        "Internet Explorer for RibOS 10\n\nA web browser written from scratch for RibOS: HTTP over "
                         "RibOS's own TCP/IP, and its own HTML layout. Secure (https) pages and pictures are not "
                         "supported yet.", ICON_IE);
         break;

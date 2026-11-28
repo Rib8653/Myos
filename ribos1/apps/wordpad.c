@@ -728,7 +728,7 @@ static void command(window_t *w, int cmd)
         break;
     }
     case CMD_ABOUT:
-        wm_message_icon("About WordPad", "WordPad for RibOS 7\n\nBold, underlined, large and coloured text, aligned "
+        wm_message_icon("About WordPad", "WordPad for RibOS 10\n\nBold, underlined, large and coloured text, aligned "
                                          "paragraphs, and Rich Text (.rtf) files.", ICON_WORDPAD);
         break;
     }

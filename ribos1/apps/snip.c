@@ -316,7 +316,7 @@ static void ed_command(window_t *w, int cmd)
         wm_close(w);
         break;
     case CMD_ABOUT:
-        wm_message_icon("About Snipping Tool", "Snipping Tool for RibOS 7\n\nCapture part of the screen, draw on it "
+        wm_message_icon("About Snipping Tool", "Snipping Tool for RibOS 10\n\nCapture part of the screen, draw on it "
                                                "and save it as a BMP picture.", ICON_SNIP);
         break;
     }

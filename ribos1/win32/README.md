@@ -1,10 +1,11 @@
 # Windows programs on RibOS
 
-RibOS 7 runs Windows programs: real PE (`.exe`) files built for **Windows
-on ARM64**, the same files that run on an ARM Windows PC. The code runs
-directly on the processor, in user mode, like a RibOS program. What Windows
-would provide comes from RibOS's own DLLs, written from scratch in this
-folder and installed in `C:\Windows\System32`:
+RibOS 10 runs Windows programs: real PE (`.exe`) files built for **Windows
+on ARM64**, the same files that run on an ARM Windows PC, and ones built for
+**x64 PCs**. ARM64 code runs directly on the processor, in user mode, like a
+RibOS program; x64 code runs through `ribx64.dll`, an x64 interpreter (see
+below). What Windows would provide comes from RibOS's own DLLs, written from
+scratch in this folder and installed in `C:\Windows\System32`:
 
 | DLL | What it does |
 |-----|--------------|
@@ -12,6 +13,7 @@ folder and installed in `C:\Windows\System32`:
 | `user32.dll` | windows and messages (`CreateWindowEx`, `GetMessage`, `DispatchMessage`, timers, painting), keyboard and mouse, message boxes, the clipboard, and the standard controls `BUTTON` (push, check box, radio, group box), `STATIC`, `EDIT` (one line or many) and `LISTBOX` |
 | `gdi32.dll` | drawing: pens, brushes, fonts, text, lines, rectangles, ellipses, polygons, bitmaps, memory DCs, `BitBlt`, `StretchBlt`, `StretchDIBits`, DIB sections |
 | `msvcrt.dll` | the C library: `printf` and `scanf` families, files, strings, memory, maths, time, `setjmp`, start-up and exit |
+| `ribx64.dll` | RibOS's x64 interpreter, loaded into x64 programs |
 
 RibOS also loads `msvcrt.dll` for the newer names of Microsoft's C runtime
 (`ucrtbase.dll`, `api-ms-win-crt-*.dll`, `vcruntime140.dll`) and
@@ -41,10 +43,62 @@ draws the frame. Child windows and controls are drawn by `user32.dll`
 inside that picture. RibOS's events become `WM_KEYDOWN`, `WM_CHAR`,
 `WM_LBUTTONDOWN`, `WM_MOUSEMOVE`, `WM_SIZE`, `WM_CLOSE` and so on.
 
+## x64 programs
+
+An x64 program is laid out like an ARM64 one, but its own code (and any x64
+DLLs it brings) goes first, in memory that the kernel marks as not
+executable (UXN), and the loader adds `ribx64.dll`. Its imports are bound
+to RibOS's ordinary ARM64 DLLs.
+
+When the program starts, the processor faults on the first x64 instruction;
+the kernel (`proc_exec_fault`) sends that fault to `RibX64Enter` in
+`ribx64.dll`, which runs the x64 code one instruction at a time: the general
+registers, flags, the stack, and the SSE/SSE2 registers. A `call` (or a
+tail `jmp`) out of the x64 code is a call to an ARM64 function, so the
+interpreter moves the arguments from the x64 calling convention (`rcx`,
+`rdx`, `r8`, `r9`, `xmm0-3`, then the stack) to ARM64 registers, calls it,
+and puts the result back in `rax`/`xmm0`. Window procedures and other
+callbacks go the other way: an ARM64 DLL calling an x64 address faults the
+same way and lands back in the interpreter. `gs` points at the thread block,
+as on Windows.
+
+Windows on ARM runs x64 programs in a similar setting (x64 code calling
+ARM64 system DLLs), but it translates the x64 code into ARM64 code and
+keeps the translation, rather than interpreting each instruction, so it is
+far faster. Interpreted, the Mandelbrot sample takes about ten
+seconds to draw; built for ARM64 it is instant.
+
+`kernel32.dll` tells an x64 program it is on an x64 PC (`GetSystemInfo`),
+and tells the truth to `GetNativeSystemInfo`, like Windows on ARM.
+
+## Drivers (.sys)
+
+`ddk/ntddk.h` is the kernel's side of the same idea: drivers are PE files
+built for ARM64 with subsystem "native", importing from `ntoskrnl.exe`
+(`ddk/ntoskrnl.def` lists what RibOS's kernel exports). At start-up
+`kernel/ntos.c` loads every `.sys` in `C:\Windows\System32\drivers` into
+kernel memory, relocates it, binds its imports and calls `DriverEntry`.
+`drivers/virtio_net/` is the virtio network card's driver; `make` builds
+it into `virtio_net.sys`. `DRIVERQUERY` in the Command Prompt shows the
+loaded drivers.
+
+```bash
+clang --target=aarch64-pc-windows-msvc -O2 -ffreestanding -fno-builtin -fno-stack-protector \
+      -mno-stack-arg-probe -Iwin32/ddk -c mydriver.c
+lld-link /machine:arm64 /nodefaultlib /driver /subsystem:native /entry:DriverEntry \
+      mydriver.obj build/arm64/win32/ntoskrnl.lib /out:mydriver.sys
+```
+
+## RibOS's own programs
+
+`system/` holds Windows programs that are part of RibOS, installed in
+`C:\Windows\System32`: `winver.exe` (About RibOS) and `systeminfo.exe`.
+
 ## The samples
 
-`samples/` holds three programs, built by `make` with the headers in
-`include/` and installed in `C:\Program Files\Windows Samples`:
+`samples/` holds four programs, built by `make` with the headers in
+`include/` and installed in `C:\Program Files\Windows Samples`, and built
+again for x64 into `C:\Program Files (x64)\Windows Samples`:
 
 * **WinHello**: a console program. It prints the Windows version, the time
   and its arguments, asks your name, and writes a file.
@@ -54,9 +108,12 @@ inside that picture. RibOS's events become `WM_KEYDOWN`, `WM_CHAR`,
 * **Snake**: a game. A timer moves the snake, the arrow keys steer, and each
   frame is drawn off-screen and copied with `BitBlt`. It uses the Unicode
   (`W`) functions.
+* **Mandelbrot**: floating-point arithmetic, drawn with
+  `SetDIBitsToDevice`; the title shows how long it took. Click to zoom.
 
-Run them from Start > All Programs > Windows Samples, or type `winhello` or
-`snake` in the Command Prompt.
+Run them from Start > All apps > Windows Samples (or Windows Samples (x64)),
+or type `winhello` or `snake` in the Command Prompt. For the x64 ones, type
+the path: `"\Program Files (x64)\Windows Samples\Snake"`.
 
 ## Writing your own
 
@@ -68,6 +125,9 @@ clang --target=aarch64-pc-windows-msvc -O2 -ffreestanding -fno-builtin -fno-stac
 lld-link /machine:arm64 /nodefaultlib /subsystem:windows /entry:WinMainCRTStartup \
       build/arm64/win32/crt/gui.o myprog.o build/arm64/win32/{kernel32,user32,gdi32,msvcrt}.lib
 ```
+
+For an x64 build, use `--target=x86_64-pc-windows-msvc`, `/machine:x64`, and
+the x64 import libraries `make` makes in `build/arm64/win32/x64/`.
 
 Or put the program's `.c` files in `win32/samples/<name>/`, with its file
 name in `name.txt`, and `make` builds it into RibOS. A program with a
@@ -84,8 +144,9 @@ and open its address in Internet Explorer: it is saved in
 
 ## What is missing
 
-* **Other processors**: x64 and x86 Windows programs (most Windows programs)
-  can't run. That would need an x86 emulator. RibOS says so when you try.
+* **32-bit x86** programs can't run; RibOS says so when you try. x64 ones
+  run, slowly; the interpreter has no x87, AVX or other newer instruction
+  sets.
 * **Threads**: `CreateThread` fails. Locks and events are there, but nothing
   waits on them.
 * **Resources**: menus, dialog templates, string tables, icons and bitmaps

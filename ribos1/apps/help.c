@@ -2,15 +2,31 @@
 #include "apps.h"
 
 static const struct { const char *title; const char *text; } topics[] = {
-    { "Welcome to RibOS 7",
+    { "Welcome to RibOS 10",
       "RibOS is a small operating system written from scratch: its own kernel, memory manager, drivers, "
       "network stack and windowing system, for arm64 and x86 computers.\n\n"
-      "RibOS 7 brings the Aero look, with see-through glass windows; a taskbar with big buttons for your "
-      "programs; a Start menu that finds programs as you type; Internet Explorer; Sticky Notes, the "
-      "Snipping Tool, WordPad and Desktop Gadgets; and Windows programs made for ARM64.\n\n"
+      "RibOS 10 brings a flat look with a dark taskbar and a search box; a Start menu with tiles; a lock "
+      "screen; a new Setup; drivers the kernel loads from .sys files; and Windows programs made for x64 "
+      "PCs as well as for ARM64.\n\n"
       "Choose a topic on the left to find out more." },
-    { "What is new in RibOS 7",
-      "Aero: window frames and the taskbar are frosted glass. Drag a window to the top of the screen to "
+    { "What is new in RibOS 10",
+      "The look: flat windows with a thin border; close turns red under the pointer. Drag a window's edge "
+      "from just outside it to change its size. The taskbar is dark, with a line under each running "
+      "program.\n\n"
+      "Start: the rail on the left has your account, Documents, Pictures, Settings and Power (Sign out, Shut "
+      "down). The middle lists programs, with All apps; the tiles on the right open favourites. Type in the "
+      "search box on the taskbar to find a program, a sample or a document; Enter opens the first.\n\n"
+      "Signing in: RibOS starts on a lock screen with the time. Press a key or click, then type your "
+      "password.\n\n"
+      "Setup: install RibOS from the CD in the RibOS Setup window. After the restart it asks for your time "
+      "zone, your name and password, a picture and the PC's name.\n\n"
+      "Drivers: the kernel loads the drivers in C:\\Windows\\System32\\drivers (.sys files, PE files like "
+      "Windows drivers) when it starts. The network card's driver is one: type DRIVERQUERY in the Command "
+      "Prompt to see them.\n\n"
+      "x64 programs: Windows programs made for x64 PCs run too, through RibOS's x64 interpreter (ribx64.dll), "
+      "more slowly than ARM64 ones. Try Start > All apps > Windows Samples (x64). Type WINVER or SYSTEMINFO "
+      "for two of RibOS's own Windows programs.\n\n"
+      "Snap and Peek from RibOS 7 are still here. Aero: window frames and the taskbar are frosted glass. Drag a window to the top of the screen to "
       "fill the screen, or to the left or right edge to fill half of it (Snap). Rest the pointer on a "
       "program's taskbar button to see its window; rest it on the strip at the far right of the taskbar to "
       "see through all the windows (Peek), and click the strip to show the desktop.\n\n"
@@ -20,7 +36,7 @@ static const struct { const char *title; const char *text; } topics[] = {
       "in Documents\\Downloads.\n\n"
       "Windows programs: RibOS loads Windows programs (.exe) made for ARM64, with its own kernel32, user32, "
       "gdi32 and msvcrt DLLs in C:\\Windows\\System32. Try the ones in Start > All Programs > Windows "
-      "Samples. Programs made for x64 or x86 PCs cannot run." },
+      "Samples. Programs made for 32-bit x86 PCs cannot run." },
     { "The Start button and the taskbar",
       "Click Start, in the bottom left corner, to open the Start menu. Programs lists everything you can run; "
       "Documents lists the files you opened lately; Settings opens Control Panel; Find looks for files; "

@@ -89,7 +89,7 @@ static void mouse(window_t *w, int ev, int x, int y, int buttons)
         if (was >= 0 && was == button_at(w, x, y)) {
             switch (was) {
             case B_TOUR:  app_run("HELP.EXE", NULL); break;
-            case B_NEW:   app_run("HELP.EXE", "Welcome to RibOS 7"); break;
+            case B_NEW:   app_run("HELP.EXE", "Welcome to RibOS " RIBOS_VERSION); break;
             case B_NEXT:  s->tip = (s->tip + 1) % NTIPS; break;
             case B_CLOSE: close_it(w); return;
             }

@@ -57,6 +57,10 @@ jobs:
         if: matrix.arch == 'arm64'
         run: make test-windows
 
+      - name: x64 programs test (the samples built for x64, run by ribx64.dll)
+        if: matrix.arch == 'arm64'
+        run: make test-x64
+
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v4
@@ -71,6 +75,10 @@ jobs:
             ribos1/build/${{ matrix.arch }}/test-iso/
             ribos1/build/${{ matrix.arch }}/test-install/*/*.png
             ribos1/build/${{ matrix.arch }}/test-windows/*.png
+            ribos1/build/${{ matrix.arch }}/test-x64/*.png
             ribos1/build/${{ matrix.arch }}/win32/*.dll
             ribos1/build/${{ matrix.arch }}/win32/samples/*.exe
+            ribos1/build/${{ matrix.arch }}/win32/x64/samples/*.exe
+            ribos1/build/${{ matrix.arch }}/win32/system/*.exe
+            ribos1/build/${{ matrix.arch }}/win32/drivers/*.sys
           if-no-files-found: ignore

@@ -10,6 +10,9 @@ keys terminal
 wait 1
 key ret
 wait 2
+keys driverquery
+key ret
+wait 1
 keys "\Program Files (x64)\Windows Samples\WinHello" x64 "two words"
 key ret
 wait 6
@@ -35,3 +38,9 @@ keys "\Program Files (x64)\Windows Samples\Win32 Demo"
 key ret
 wait 8
 shot 63-windemo-x64
+click 300 31
+wait 1
+keys winver
+key ret
+wait 3
+shot 64-winver
