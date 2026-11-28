@@ -50,6 +50,8 @@ exception_common:
     stp     x26, x27, [sp, #208]
     stp     x28, x29, [sp, #224]
     str     x30, [sp, #240]
+    mrs     x1, sp_el0              /* a program's stack pointer */
+    str     x1, [sp, #248]
     mrs     x1, elr_el1
     str     x1, [sp, #256]
     mrs     x1, spsr_el1
@@ -84,6 +86,10 @@ exception_common:
     mov     x0, sp
     bl      exception_handler
 
+/* also the way into a program: user_resume (user.S) builds a frame and
+ * jumps here */
+.global exception_return
+exception_return:
     ldr     x2, [sp, #816]
     msr     fpcr, x2
     ldr     x2, [sp, #824]
@@ -109,6 +115,8 @@ exception_common:
     msr     elr_el1, x1
     ldr     x1, [sp, #264]
     msr     spsr_el1, x1
+    ldr     x1, [sp, #248]
+    msr     sp_el0, x1
     ldp     x0, x1, [sp, #0]
     ldp     x2, x3, [sp, #16]
     ldp     x4, x5, [sp, #32]

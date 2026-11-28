@@ -31,10 +31,10 @@ freely licensed [Fluent icon theme](https://github.com/vinceliuice/Fluent-icon-t
 RibOS mimics a familiar layout and behaviour only: it contains no Microsoft
 logos, fonts, wallpapers or icons.
 
-**New: RibOS 95, built from scratch.** The [`ribos1/`](ribos1/README.md)
+**New: RibOS XP, built from scratch.** The [`ribos1/`](ribos1/README.md)
 folder holds a separate, much smaller operating system written from the
 ground up: its own kernel, drivers, network stack and windowing system, in
-the style of Windows 95 (taskbar, Start menu, Explorer). It runs on arm64 (including a bootable ISO for UTM
+the style of Windows XP, with a graphical installer and a program loader. It runs on arm64 (including a bootable ISO for UTM
 on Apple silicon Macs) and x86 PCs. See [ribos1/README.md](ribos1/README.md).
 
 ---

@@ -1,0 +1,156 @@
+/* RibOS - programs on arm64: they run at EL0 with their own level-0 page
+ * table, which shares the kernel's identity map (inaccessible from EL0) and
+ * maps the program's memory at RIBOS_USER_BASE in 2 MiB blocks. */
+#include "arm64.h"
+#include "user.h"
+#include "abi.h"
+
+typedef struct { uint64_t r[21]; } kctx_t;
+int  user_resume(void *frame, kctx_t *k);
+void user_exit(kctx_t *k, int reason) __attribute__((noreturn));
+
+static kctx_t kctx;
+static frame_t *saved;
+static uint32_t slice_start, slice_len;
+static bool running;
+static char fault[160];
+
+#define BLOCK       0x1
+#define TABLE       0x3
+#define AF          (1ULL << 10)
+#define SH_INNER    (3ULL << 8)
+#define AP_EL0_RW   (1ULL << 6)
+#define PXN         (1ULL << 53)
+#define ATTR_NORMAL 1
+
+typedef struct { uint64_t *l0, *l1, *l2; void *raw; } as_t;
+
+bool arch_user_supported(void) { return true; }
+
+void *arch_as_create(uintptr_t phys, size_t size)
+{
+    if ((phys & (USER_REGION_ALIGN - 1)) || size > 512 * (size_t)USER_REGION_ALIGN)
+        return NULL;
+    as_t *as = kzalloc(sizeof *as);
+    void *raw = kzalloc(4 * 4096);
+    if (!as || !raw) {
+        kfree(as);
+        kfree(raw);
+        return NULL;
+    }
+    uintptr_t t = ALIGN_UP((uintptr_t)raw, 4096);
+    as->raw = raw;
+    as->l0 = (uint64_t *)t;
+    as->l1 = (uint64_t *)(t + 4096);
+    as->l2 = (uint64_t *)(t + 8192);
+    uint64_t *k = mmu_kernel_tables();
+    as->l0[0] = k[0];
+    as->l0[1] = k[1];
+    as->l0[(RIBOS_USER_BASE >> 39) & 511] = (uint64_t)as->l1 | TABLE;
+    as->l1[(RIBOS_USER_BASE >> 30) & 511] = (uint64_t)as->l2 | TABLE;
+    for (size_t i = 0; i < size / USER_REGION_ALIGN; i++)
+        as->l2[i] = (phys + i * USER_REGION_ALIGN) | BLOCK | AF | SH_INNER | (ATTR_NORMAL << 2) | AP_EL0_RW | PXN;
+    dsb();
+    return as;
+}
+
+void arch_as_destroy(void *p)
+{
+    as_t *as = p;
+    if (!as)
+        return;
+    kfree(as->raw);
+    kfree(as);
+}
+
+void arch_frame_init(void *frame, uintptr_t entry, uintptr_t sp, uint64_t a0, uint64_t a1)
+{
+    frame_t *f = frame;
+    memset(f, 0, sizeof *f);
+    f->x[0] = a0;
+    f->x[1] = a1;
+    f->sp_el0 = sp;
+    f->elr = entry;
+    f->spsr = 0;                    /* EL0t, interrupts on */
+}
+
+void arch_frame_set_result(void *frame, uint64_t value) { ((frame_t *)frame)->x[0] = value; }
+
+static void flush_tlb(void) { __asm__ volatile("dsb ish; tlbi vmalle1; dsb ish; isb" ::: "memory"); }
+
+int arch_user_run(void *p, void *frame, uint32_t slice_ms)
+{
+    as_t *as = p;
+    uint32_t daif = irq_save();
+    saved = frame;
+    slice_start = timer_ms();
+    slice_len = slice_ms;
+    sysreg_write(ttbr0_el1, (uint64_t)as->l0);
+    flush_tlb();
+    running = true;
+    int reason = user_resume(frame, &kctx);
+    running = false;
+    sysreg_write(ttbr0_el1, (uint64_t)mmu_kernel_tables());
+    flush_tlb();
+    irq_restore(daif);
+    return reason;
+}
+
+void arch_sync_icache(void *p, size_t n)
+{
+    uint64_t ctr = sysreg_read(ctr_el0);
+    uintptr_t line = 4u << ((ctr >> 16) & 0xF);
+    for (uintptr_t a = (uintptr_t)p & ~(line - 1); a < (uintptr_t)p + n; a += line)
+        __asm__ volatile("dc cvau, %0" :: "r"(a) : "memory");
+    __asm__ volatile("dsb ish; ic iallu; dsb ish; isb" ::: "memory");
+}
+
+const char *arch_user_fault(void) { return fault; }
+
+static void leave(frame_t *f, int reason)
+{
+    memcpy(saved, f, sizeof *f);
+    user_exit(&kctx, reason);
+}
+
+static const char *what(uint32_t ec)
+{
+    switch (ec) {
+    case 0x00: return "an unknown instruction";
+    case 0x20: return "a jump to an address it may not use";
+    case 0x22: return "a misaligned jump";
+    case 0x24: return "an access to memory it may not use";
+    case 0x26: return "a misaligned stack";
+    case 0x3C: return "a breakpoint";
+    default:   return "an error";
+    }
+}
+
+void user_exception(frame_t *f)
+{
+    if (!running)
+        panic("exception from EL0 with no program running");
+    if (f->type == 9) {                         /* an interrupt */
+        gic_handle_irq();
+        if (timer_ms() - slice_start >= slice_len)
+            leave(f, USER_PREEMPTED);
+        return;
+    }
+    uint32_t ec = (f->esr >> 26) & 0x3F;
+    if (ec == 0x15) {                           /* SVC: a system call */
+        sti();
+        int r = proc_syscall(f->x[8], f->x);
+        cli();
+        if (r == SYSCALL_BLOCK)
+            leave(f, USER_BLOCKED);
+        if (r == SYSCALL_EXIT)
+            leave(f, USER_EXITED);
+        if (timer_ms() - slice_start >= slice_len)
+            leave(f, USER_PREEMPTED);
+        return;
+    }
+    uint64_t pc = f->elr - RIBOS_USER_BASE, addr = f->far;
+    ksnprintf(fault, sizeof fault, "The program stopped at %s (offset %lx, address %lx, code %x).", what(ec),
+              (unsigned long)pc, (unsigned long)addr, (unsigned)ec);
+    leave(f, USER_FAULT);
+}

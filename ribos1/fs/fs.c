@@ -262,6 +262,13 @@ file_t *fs_write(const char *name, const void *data, uint32_t size)
     return f;
 }
 
+file_t *fs_write_nosync(const char *name, const void *data, uint32_t size)
+{
+    if (fs_bytes_used() + size > MAX_VOLUME_BYTES - 64 * 1024)
+        return NULL;
+    return put(name, data, size);
+}
+
 file_t *fs_mkdir(const char *path)
 {
     char n[FS_PATH_MAX];
@@ -631,6 +638,8 @@ static bool formattable(blockdev_t *b)
     if (b->readonly || b->sectors < 128)
         return false;
     uint8_t sector[512];
+    if (!b->read(b, 1, 1, sector) || !memcmp(sector, "EFI PART", 8))
+        return false;                           /* partitioned: Setup's business */
     if (!b->read(b, 64, 1, sector))
         return false;
     return memcmp(sector + 1, "CD001", 5) != 0;
@@ -650,6 +659,24 @@ bool fs_format(void)
     bool ok = fs_sync();
     if (ok)
         ksnprintf(status, sizeof status, "RibFS on %s (formatted)", disk->name);
+    return ok;
+}
+
+/* Setup is about to repartition this disk: stop saving to it */
+void fs_release(blockdev_t *b)
+{
+    if (mounted && (disk == b || block_parent(disk) == b))
+        mounted = false;
+}
+
+/* Setup: keep everything on this (new) partition from now on */
+bool fs_use_disk(blockdev_t *b)
+{
+    disk = b;
+    mounted = true;
+    bool ok = fs_sync();
+    if (ok)
+        ksnprintf(status, sizeof status, "RibFS on %s", disk->name);
     return ok;
 }
 

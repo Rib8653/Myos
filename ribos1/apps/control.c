@@ -4,7 +4,7 @@
  * RIBOS.INI. */
 #include "apps.h"
 
-enum { P_DISPLAY, P_MOUSE, P_DATETIME, P_TASKBAR };
+enum { P_DISPLAY, P_MOUSE, P_DATETIME, P_TASKBAR, P_USERS };
 enum { B_OK, B_CANCEL, B_APPLY, B_PREVIEW, B_WAIT_UP, B_WAIT_DOWN };
 
 #define SHEET_W 404
@@ -16,6 +16,7 @@ static const char *const display_tabs[] = { "Background", "Screen Saver", "Appea
 static const char *const mouse_tabs[] = { "Buttons" };
 static const char *const date_tabs[] = { "Date & Time", "Time Zone" };
 static const char *const taskbar_tabs[] = { "Taskbar Options" };
+static const char *const users_tabs[] = { "Users" };
 
 static const struct { int minutes; const char *name; } zones[] = {
     { -720, "(UTC-12:00) Date Line West" },      { -660, "(UTC-11:00) Samoa" },
@@ -45,6 +46,7 @@ typedef struct {
     bool swap, tested;
     int zone, zone_top;
     bool clock;
+    int user;
     int pressed;
     bool sliding;
     uint32_t last_sec;
@@ -65,6 +67,7 @@ static const char *const *tabs(sheet_t *s)
     case P_DISPLAY:  return display_tabs;
     case P_MOUSE:    return mouse_tabs;
     case P_DATETIME: return date_tabs;
+    case P_USERS:    return users_tabs;
     default:         return taskbar_tabs;
     }
 }
@@ -103,8 +106,18 @@ static void scheme_preview(int x, int y, int pw, int ph, int index)
         ui_window_frame(wx, wy, ww, wh);
         uint32_t a = active ? theme.title_active : theme.title_inactive;
         uint32_t b = active ? theme.title_active2 : theme.title_inactive2;
-        for (int i = 0; i < ww - 8; i += 2)
-            gfx_fill(wx + 4 + i, wy + 4, 2, 18, color_mix(a, b, i * 256 / (ww - 8)));
+        if (theme.xp) {
+            gfx_gradient(wx + 1, wy + 1, ww - 2, 21, active ? theme.cap_top : theme.cap_in_top,
+                         active ? theme.cap_bottom : theme.cap_in_bottom);
+            gfx_fill(wx + 1, wy + 22, 3, wh - 23, active ? theme.frame : theme.frame_in);
+            gfx_fill(wx + ww - 4, wy + 22, 3, wh - 23, active ? theme.frame : theme.frame_in);
+            gfx_fill(wx + 1, wy + wh - 4, ww - 2, 3, active ? theme.frame : theme.frame_in);
+            gfx_fill(wx + ww - 24, wy + 3, 18, 17, 0xD8542E);
+            ui_round_outline(wx + ww - 24, wy + 3, 18, 17, COL_WHITE);
+        } else {
+            for (int i = 0; i < ww - 8; i += 2)
+                gfx_fill(wx + 4 + i, wy + 4, 2, 18, color_mix(a, b, i * 256 / (ww - 8)));
+        }
         gfx_text_bold(wx + 8, wy + 5, active ? "Active Window" : "Inactive Window",
                       active ? theme.title_active_text : theme.title_inactive_text);
         if (!active)
@@ -201,6 +214,11 @@ static void clock_face(int cx, int cy, int r, const rtc_time_t *t)
     gfx_thick_line(cx, cy, cx + (int)(r * 0.75 * k_sin(ma)), cy - (int)(r * 0.75 * k_cos(ma)), 2, COL_BLACK);
     gfx_line(cx, cy, cx + (int)(r * 0.8 * k_sin(sa)), cy - (int)(r * 0.8 * k_cos(sa)), COL_RED);
 }
+
+int zone_find(int minutes);
+int zone_count(void) { return NZONES; }
+const char *zone_name(int i) { return zones[CLAMP(i, 0, NZONES - 1)].name; }
+int zone_minutes(int i) { return zones[CLAMP(i, 0, NZONES - 1)].minutes; }
 
 static int zone_index(int minutes)
 {
@@ -335,6 +353,28 @@ static void paint(window_t *w)
         scrolled_list(PX, PY + 22, pw, zn, NZONES, s->zone, s->zone_top);
         gfx_text(PX, PY + 146, "Clocks are not moved for daylight saving time:", theme.shadow, COL_NONE);
         gfx_text(PX, PY + 162, "in summer, pick the zone one hour ahead.", theme.shadow, COL_NONE);
+    } else if (s->kind == P_USERS) {
+        gfx_text(PX, PY, "The people who can use this computer:", theme.button_text, COL_NONE);
+        ui_sunken(PX, PY + 20, pw, 200, theme.window);
+        for (int i = 0; i < users_count(); i++) {
+            user_t *u = users_get(i);
+            int y = PY + 24 + i * 52;
+            if (y + 50 > PY + 218)
+                break;
+            if (i == s->user)
+                gfx_fill(PX + 2, y, pw - 4, 50, theme.highlight);
+            user_picture(PX + 8, y + 3, 44, u->picture);
+            uint32_t fg = i == s->user ? theme.highlight_text : theme.window_text;
+            gfx_text_bold(PX + 62, y + 8, u->name, fg);
+            gfx_text(PX + 62, y + 26, u->hash ? "Password protected" : "No password", fg, COL_NONE);
+            if (i == users_current())
+                gfx_text(PX + pw - 90, y + 8, "(logged on)", fg, COL_NONE);
+        }
+        static const char *const ul[4] = { "Create...", "Password...", "Picture", "Remove" };
+        for (int i = 0; i < 4; i++)
+            ui_button(PX + i * 92, PY + 232, 86, BH, ul[i], s->pressed == 10 + i, false);
+        if (!users_installed())
+            gfx_text(PX, PY + 266, "Accounts are kept once RibOS is installed on a disk.", theme.shadow, COL_NONE);
     } else if (s->kind == P_TASKBAR) {
         taskbar_preview(PX, PY, pw, s->clock);
         ui_checkbox(PX, PY + 90, "Show clock", s->clock);
@@ -351,6 +391,78 @@ static void paint(window_t *w)
 }
 
 /* ---- behaviour -------------------------------------------------------------------- */
+
+/* ---- User Accounts ---------------------------------------------------------------- */
+
+static char new_name[32];
+
+static void new_password_cb(void *ctx, bool ok, const char *text)
+{
+    (void)ctx;
+    if (!ok)
+        return;
+    if (!users_add(new_name, text, (int)(rand32() % USER_PICTURES)))
+        wm_message_icon("User Accounts", "That name is already used, or there are too many accounts.", ICON_ERROR);
+    wm_invalidate();
+}
+
+static void new_name_cb(void *ctx, bool ok, const char *text)
+{
+    if (!ok || !text[0])
+        return;
+    strlcpy(new_name, text, sizeof new_name);
+    wm_prompt_secret("Create a New Account", "Type a password (or leave it empty):", new_password_cb, ctx);
+}
+
+static int pw_user;
+
+static void change_password_cb(void *ctx, bool ok, const char *text)
+{
+    (void)ctx;
+    user_t *u = users_get(pw_user);
+    if (!ok || !u)
+        return;
+    u->hash = password_hash(text);
+    users_save();
+    wm_invalidate();
+}
+
+static void remove_cb(void *ctx, bool ok)
+{
+    (void)ctx;
+    if (ok && !users_remove(pw_user))
+        wm_message_icon("User Accounts", "You cannot remove the account that is logged on, or the last account.",
+                        ICON_WARNING);
+    wm_invalidate();
+}
+
+static void user_action(window_t *w, int action)
+{
+    sheet_t *s = w->data;
+    user_t *u = users_get(s->user);
+    pw_user = s->user;
+    switch (action) {
+    case 0:
+        wm_prompt("Create a New Account", "Type a name for the new account:", "", new_name_cb, w);
+        break;
+    case 1:
+        if (u)
+            wm_prompt_secret("Change Password", "Type a new password (or leave it empty for none):",
+                             change_password_cb, w);
+        break;
+    case 2:
+        if (u) {
+            u->picture = (u->picture + 1) % USER_PICTURES;
+            users_save();
+        }
+        break;
+    case 3:
+        if (u)
+            wm_confirm("User Accounts", "Remove this account? Files on this computer are kept.", remove_cb, w);
+        break;
+    }
+    wm_invalidate();
+}
 
 static void apply(sheet_t *s)
 {
@@ -391,6 +503,10 @@ static int button_at(window_t *w, int x, int y)
             return i;
     }
     sheet_t *s = w->data;
+    if (s->kind == P_USERS)
+        for (int i = 0; i < 4; i++)
+            if (ui_hit(x, y, PX + i * 92, PY + 232, 86, BH))
+                return 10 + i;
     if (s->kind == P_DISPLAY && s->tab == 1) {
         int bx = PX + 206;
         if (ui_hit(x, y, bx, PY + 198, BW + 10, BH)) return B_PREVIEW;
@@ -426,6 +542,7 @@ static void mouse(window_t *w, int ev, int x, int y, int buttons)
         case B_PREVIEW:   if (s->saver) wm_start_saver(s->saver); break;
         case B_WAIT_UP:   s->wait = MIN(s->wait + 1, 60); break;
         case B_WAIT_DOWN: s->wait = MAX(s->wait - 1, 1); break;
+        case 10: case 11: case 12: case 13: user_action(w, was - 10); break;
         }
         return;
     }
@@ -465,6 +582,10 @@ static void mouse(window_t *w, int ev, int x, int y, int buttons)
     } else if (s->kind == P_TASKBAR) {
         if (ui_hit(x, y, PX, PY + 88, 140, 20))
             s->clock = !s->clock;
+    } else if (s->kind == P_USERS) {
+        int i = (y - PY - 24) / 52;
+        if (y >= PY + 24 && i < users_count() && y < PY + 218)
+            s->user = i;
     }
     wm_invalidate();
 }
@@ -532,7 +653,8 @@ static window_t *sheet(int kind, const char *title, int icon)
     w->on_key = key;
     w->on_tick = tick;
     w->on_destroy = destroy;
-    int h = kind == P_DISPLAY ? SHEET_H : kind == P_TASKBAR ? 260 : kind == P_MOUSE ? 370 : 340;
+    int h = kind == P_DISPLAY ? SHEET_H : kind == P_TASKBAR ? 260 : kind == P_MOUSE ? 370 : kind == P_USERS ? 360 : 340;
+    s->user = MAX(users_current(), 0);
     wm_set_client_size(w, SHEET_W, h);
     wm_center(w);
     return w;
@@ -550,5 +672,9 @@ window_t *control_launch(const char *arg)
         return sheet(P_DATETIME, "Date/Time Properties", ICON_DATETIME);
     if (!strcasecmp(arg, "Taskbar"))
         return sheet(P_TASKBAR, "Taskbar Properties", ICON_TASKBAR);
+    if (!strcasecmp(arg, "User Accounts"))
+        return sheet(P_USERS, "User Accounts", ICON_USERS);
     return explorer_launch("Control Panel");
 }
+
+int zone_find(int minutes) { return zone_index(minutes); }

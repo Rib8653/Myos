@@ -1,0 +1,10 @@
+# Started from the installed disk, no CD: log on as "Rib" with the password
+desktop
+wait 3
+shot 40-logon
+click 520 290
+wait 1
+keys pass
+key ret
+wait 4
+shot 41-desktop

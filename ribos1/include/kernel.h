@@ -8,7 +8,7 @@
 #include "arch.h"      /* arch/<arch>/include/arch.h */
 
 #define RIBOS_NAME    "RibOS"
-#define RIBOS_VERSION "95"
+#define RIBOS_VERSION "XP"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -80,7 +80,10 @@ typedef struct boot_info {
     char      loader[48];            /* who started us */
     char      machine[64];           /* e.g. "QEMU virt" or "PC" */
     bool      safe_mode;             /* "safe" on the command line: 640x480 */
+    int       boot_media;            /* BOOT_CD, BOOT_DISK or 0 when not known */
 } boot_info_t;
+#define BOOT_CD   1
+#define BOOT_DISK 2
 extern boot_info_t boot_info;
 
 void kmain(void) __attribute__((noreturn));   /* architecture independent start */

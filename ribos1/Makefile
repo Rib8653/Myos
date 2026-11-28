@@ -66,9 +66,23 @@ SRC_ASM := $(foreach d,$(ARCH_DIRS),$(wildcard $(d)/*.asm))
 OBJ     := $(patsubst %.c,$(OUT)/%.o,$(SRC_C)) $(patsubst %.S,$(OUT)/%.S.o,$(SRC_S)) \
            $(patsubst %.asm,$(OUT)/%.asm.o,$(SRC_ASM))
 
-.PHONY: all iso run run-iso test test-iso clean
+# ---- programs that run from disk (arm64): programs/<name>/*.c -> <Name>.exe,
+# built into the kernel and copied to C:\Program Files\RibOS Samples
+ifeq ($(ARCH),arm64)
+  PROGRAMS    := $(filter-out sdk,$(notdir $(patsubst %/,%,$(wildcard programs/*/))))
+  PROG_EXES   := $(patsubst %,$(OUT)/programs/%.exe,$(PROGRAMS))
+  PROG_CFLAGS := -std=gnu11 -O2 -ffreestanding -fno-builtin -fno-pie -fno-pic -fno-stack-protector \
+                 -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns -march=armv8-a \
+                 -mno-outline-atomics -Wall -Wextra -Wno-unused-parameter -Iprograms/sdk -Iinclude
+  PROG_SDK    := $(OUT)/programs/sdk/crt0.o $(OUT)/programs/sdk/libribos.o $(OUT)/programs/sdk/font.o
+endif
+OBJ += $(OUT)/programs_blob.o
+
+.PHONY: all iso run run-iso test test-iso clean programs
 
 all: $(TARGET)
+
+programs: $(PROG_EXES)
 
 $(OUT)/kernel.elf: $(OBJ) $(LDSCRIPT)
 	$(LD) -T $(LDSCRIPT) -nostdlib -z max-page-size=0x1000 -z noexecstack $(LDFLAGS_ARCH) -o $@ $(OBJ)
@@ -89,6 +103,32 @@ $(OUT)/%.S.o: %.S
 $(OUT)/%.asm.o: %.asm
 	@mkdir -p $(dir $@)
 	$(AS) -f elf32 $< -o $@
+
+$(OUT)/programs/sdk/crt0.o: programs/sdk/crt0.S
+	@mkdir -p $(dir $@)
+	$(CC) $(PROG_CFLAGS) -c $< -o $@
+
+$(OUT)/programs/sdk/libribos.o: programs/sdk/libribos.c programs/sdk/ribos.h include/abi.h
+	@mkdir -p $(dir $@)
+	$(CC) $(PROG_CFLAGS) -c $< -o $@
+
+$(OUT)/programs/sdk/font.o: gui/font8x16.c
+	@mkdir -p $(dir $@)
+	$(CC) $(PROG_CFLAGS) -c $< -o $@
+
+.SECONDEXPANSION:
+$(OUT)/programs/%.exe: $$(wildcard programs/$$*/*.c) $(PROG_SDK) programs/sdk/user.ld programs/sdk/ribos.h include/abi.h
+	@mkdir -p $(dir $@)
+	$(CC) $(PROG_CFLAGS) -static -nostdlib -no-pie -Wl,-T,programs/sdk/user.ld -Wl,--build-id=none \
+	      -Wl,-z,max-page-size=4096 -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -o $@ $(PROG_SDK) $(wildcard programs/$*/*.c) -lgcc
+	@echo "Built $@"
+
+$(OUT)/programs_blob.c: $(PROG_EXES) tools/mkblob.py
+	@mkdir -p $(OUT)
+	python3 tools/mkblob.py $@ $(PROG_EXES)
+
+$(OUT)/programs_blob.o: $(OUT)/programs_blob.c
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/disk.img:
 	@mkdir -p $(OUT)
@@ -150,6 +190,19 @@ test: $(TARGET)
 # arm64: boot the ISO through UEFI with UTM's default devices
 test-iso: $(ISO)
 	python3 tools/qemu-test.py --arch arm64 --uefi --devices utm $(ISO) $(OUT)/test-iso
+
+# arm64: run Setup from the ISO onto a blank disk, then start from the disk
+# alone and log on
+test-install: $(ISO)
+	@mkdir -p $(OUT)/test-install
+	truncate -s 0 $(OUT)/test-install/disk.img
+	truncate -s 256M $(OUT)/test-install/disk.img
+	python3 tools/qemu-test.py --arch arm64 --uefi --devices utm --disk $(OUT)/test-install/disk.img \
+	        --script tools/test-install.txt $(ISO) $(OUT)/test-install/setup
+	python3 tools/qemu-test.py --arch arm64 --uefi --devices utm --no-cd --disk $(OUT)/test-install/disk.img \
+	        --script tools/test-installed.txt $(ISO) $(OUT)/test-install/installed
+	grep -q "RibFS on .*partition 2" $(OUT)/test-install/installed/serial.log
+	@echo "PASSED: RibOS installed itself and started from the disk"
 
 clean:
 	rm -rf build

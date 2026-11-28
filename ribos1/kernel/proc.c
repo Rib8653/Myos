@@ -1,0 +1,827 @@
+/* RibOS - the program loader and process manager.
+ *
+ * proc_spawn reads a static ELF program from the file system into memory of
+ * its own (code, data, a heap and a stack in one block), maps that block at
+ * RIBOS_USER_BASE in a new address space and queues the process. The event
+ * loop calls proc_schedule, which runs each process that is ready for a time
+ * slice of SLICE_MS in user mode; the timer interrupt ends slices that run
+ * too long, so a busy program cannot freeze the desktop. Processes that wait
+ * (for an event, a line of input, a timer) are skipped until they can go on.
+ *
+ * Windows that programs open are ordinary window_t windows: the program
+ * draws into a picture in its own memory and hands it to the kernel with
+ * SYS_WIN_UPDATE; clicks, keys and the close button become events in the
+ * process's queue. */
+#include "proc.h"
+#include "user.h"
+#include "abi.h"
+#include "apps.h"
+#include "fs.h"
+
+#define MAX_PROCS   16
+#define MAX_PWIN    4
+#define SLICE_MS    10
+#define BUDGET_MS   24              /* per pass of the event loop */
+#define QLEN        64
+#define HEAP_BYTES  (16u << 20)
+#define STACK_BYTES (1u << 20)
+
+enum { P_READY, P_WAIT_EVENT, P_SLEEP, P_WAIT_INPUT, P_DEAD };
+static const char *const state_names[] = { "Running", "Waiting", "Sleeping", "Reading", "Ending" };
+
+typedef struct pwin {
+    proc_t *p;
+    int id;
+    window_t *w;
+    uint32_t *pix;
+    int width, height;
+} pwin_t;
+
+struct proc {
+    uint8_t frame[USER_FRAME_MAX] __attribute__((aligned(16)));
+    int pid, state;
+    char name[64];
+    char path[FS_PATH_MAX];
+    void *as, *raw;
+    uintptr_t mem;                  /* where its memory really is */
+    size_t size;
+    uint64_t brk, brk_start, brk_limit;
+    uint32_t wake_at;
+    bool timed;
+    uint64_t wait_ptr;
+    ribos_event_t q[QLEN];
+    int qh, qt;
+    window_t *console;
+    char in[256];
+    int inlen;
+    bool inready;
+    uint64_t read_ptr, read_max;
+    pwin_t *wins[MAX_PWIN];
+    uint32_t cpu_ms;
+    int exit_code;
+};
+
+static proc_t *procs[MAX_PROCS];
+static int nprocs, next_pid = 100, rr;
+static proc_t *current;
+static uint32_t cpu_total;
+
+int proc_count(void) { return nprocs; }
+proc_t *proc_get(int i) { return i >= 0 && i < nprocs ? procs[i] : NULL; }
+uint32_t proc_cpu_ms_total(void) { return cpu_total; }
+
+static bool alive(proc_t *p)
+{
+    for (int i = 0; i < nprocs; i++)
+        if (procs[i] == p)
+            return p->state != P_DEAD;
+    return false;
+}
+
+/* ---- checking a file ----------------------------------------------------------- */
+
+typedef struct {
+    uint8_t  ident[16];
+    uint16_t type, machine;
+    uint32_t version;
+    uint64_t entry, phoff, shoff;
+    uint32_t flags;
+    uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+} __attribute__((packed)) elf64_hdr_t;
+
+typedef struct {
+    uint32_t type, flags;
+    uint64_t offset, vaddr, paddr, filesz, memsz, align;
+} __attribute__((packed)) elf64_phdr_t;
+
+#define PT_LOAD 1
+#define EM_AARCH64 183
+
+int proc_check(const char *path)
+{
+    file_t *f = fs_find(path);
+    if (!f || f->dir)
+        return PROG_NOT_FOUND;
+    if (f->size >= 2 && f->data[0] == 'M' && f->data[1] == 'Z')
+        return PROG_WINDOWS;
+    if (f->size < sizeof(elf64_hdr_t) || memcmp(f->data, "\x7f" "ELF", 4))
+        return PROG_NOT_PROGRAM;
+    const elf64_hdr_t *h = (const elf64_hdr_t *)f->data;
+    if (h->ident[4] != 2 || h->ident[5] != 1 || h->machine != EM_AARCH64)
+        return PROG_OTHER_CPU;
+    if (h->type != 2)
+        return PROG_NOT_PROGRAM;
+    if (!arch_user_supported())
+        return PROG_UNSUPPORTED;
+    return PROG_OK;
+}
+
+const char *proc_problem(int check, const char *name, char *buf, size_t n)
+{
+    switch (check) {
+    case PROG_NOT_FOUND:
+        ksnprintf(buf, n, "Cannot find '%s'.", name);
+        break;
+    case PROG_WINDOWS:
+        ksnprintf(buf, n, "%s is a Windows program. RibOS runs programs made for RibOS; it cannot run Windows "
+                          "programs.", name);
+        break;
+    case PROG_OTHER_CPU:
+        ksnprintf(buf, n, "%s was made for a different kind of processor.", name);
+        break;
+    case PROG_UNSUPPORTED:
+        ksnprintf(buf, n, "%s cannot run here yet: programs from disk run on the arm64 version of RibOS.", name);
+        break;
+    default:
+        ksnprintf(buf, n, "%s is not a valid RibOS program.", name);
+        break;
+    }
+    return buf;
+}
+
+bool proc_find(const char *name, const char *cwd, char *out)
+{
+    char file[FS_PATH_MAX], tries[3][FS_PATH_MAX];
+    strlcpy(file, name, sizeof file);
+    const char *dot = strrchr(fs_basename(file), '.');
+    if (!dot && strlen(file) + 4 < sizeof file)
+        strlcat(file, ".exe", sizeof file);
+    fs_join(cwd ? cwd : "", file, tries[0]);
+    fs_normalize(file, tries[1]);
+    fs_join(PROGRAMS_DIR, file, tries[2]);
+    for (int i = 0; i < 3; i++) {
+        file_t *f = fs_find(tries[i]);
+        if (f && !f->dir) {
+            strlcpy(out, f->name, FS_PATH_MAX);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ---- starting ---------------------------------------------------------------------- */
+
+static void fail(const char *name, const char *why)
+{
+    char msg[300];
+    ksnprintf(msg, sizeof msg, "%s could not be started: %s", name, why);
+    wm_message_icon(name, msg, ICON_ERROR);
+}
+
+proc_t *proc_spawn(const char *path, const char *args, window_t *console)
+{
+    char msg[300];
+    const char *name = fs_basename(path);
+    int check = proc_check(path);
+    if (check != PROG_OK) {
+        wm_message_icon(name, proc_problem(check, name, msg, sizeof msg), check == PROG_WINDOWS ? ICON_WARNING : ICON_ERROR);
+        return NULL;
+    }
+    if (nprocs >= MAX_PROCS) {
+        fail(name, "too many programs are running.");
+        return NULL;
+    }
+    file_t *f = fs_find(path);
+    const elf64_hdr_t *h = (const elf64_hdr_t *)f->data;
+    if (h->phoff + (uint64_t)h->phnum * sizeof(elf64_phdr_t) > f->size || h->phentsize != sizeof(elf64_phdr_t)) {
+        fail(name, "the file is damaged.");
+        return NULL;
+    }
+    const elf64_phdr_t *ph = (const elf64_phdr_t *)(f->data + h->phoff);
+    uint64_t end = RIBOS_USER_BASE;
+    for (int i = 0; i < h->phnum; i++) {
+        if (ph[i].type != PT_LOAD)
+            continue;
+        if (ph[i].vaddr < RIBOS_USER_BASE || ph[i].filesz > ph[i].memsz || ph[i].offset + ph[i].filesz > f->size ||
+            ph[i].memsz > (256u << 20)) {
+            fail(name, "the file is damaged.");
+            return NULL;
+        }
+        end = MAX(end, ph[i].vaddr + ph[i].memsz);
+    }
+    uint64_t image = end - RIBOS_USER_BASE;
+    if (image > (256u << 20) || h->entry < RIBOS_USER_BASE || h->entry >= end) {
+        fail(name, "the file is damaged.");
+        return NULL;
+    }
+    size_t size = ALIGN_UP(image + HEAP_BYTES + STACK_BYTES, USER_REGION_ALIGN);
+    proc_t *p = kzalloc(sizeof *p);
+    void *raw = kmalloc(size + USER_REGION_ALIGN);
+    if (!p || !raw) {
+        kfree(p);
+        kfree(raw);
+        fail(name, "there is not enough memory.");
+        return NULL;
+    }
+    p->raw = raw;
+    p->mem = ALIGN_UP((uintptr_t)raw, USER_REGION_ALIGN);
+    p->size = size;
+    memset((void *)p->mem, 0, size);
+    for (int i = 0; i < h->phnum; i++)
+        if (ph[i].type == PT_LOAD)
+            memcpy((void *)(p->mem + (uintptr_t)(ph[i].vaddr - RIBOS_USER_BASE)), f->data + ph[i].offset, ph[i].filesz);
+    arch_sync_icache((void *)p->mem, image);
+    p->as = arch_as_create(p->mem, size);
+    if (!p->as) {
+        kfree(raw);
+        kfree(p);
+        fail(name, "there is not enough memory.");
+        return NULL;
+    }
+
+    /* argv: the program's name and, if given, its argument, at the top of the stack */
+    uint64_t top = RIBOS_USER_BASE + size;
+    char *mem_top = (char *)(p->mem + size);
+    size_t nlen = strlen(name) + 1, alen = args && *args ? strlen(args) + 1 : 0;
+    char *s0 = mem_top - 256 - 512;
+    memcpy(s0, name, MIN(nlen, 255));
+    s0[255] = 0;
+    char *s1 = s0 + 256;
+    if (alen) {
+        memcpy(s1, args, MIN(alen, 511));
+        s1[511] = 0;
+    }
+    uint64_t argv_va = top - 256 - 512 - 32;
+    uint64_t *argv = (uint64_t *)(p->mem + (uintptr_t)(argv_va - RIBOS_USER_BASE));
+    argv[0] = top - 256 - 512;
+    argv[1] = alen ? top - 512 : 0;
+    argv[2] = 0;
+    uint64_t sp = (argv_va - 64) & ~15ULL;
+    arch_frame_init(p->frame, h->entry, sp, alen ? 2 : 1, argv_va);
+
+    p->brk = p->brk_start = ALIGN_UP(end, 16);
+    p->brk_limit = top - STACK_BYTES;
+    p->pid = next_pid++;
+    p->state = P_READY;
+    p->console = console;
+    strlcpy(p->name, name, sizeof p->name);
+    strlcpy(p->path, f->name, sizeof p->path);
+    procs[nprocs++] = p;
+    kprintf("proc: started %s (pid %d, %u KB)\n", p->name, p->pid, (unsigned)(size / 1024));
+    wm_invalidate();
+    return p;
+}
+
+/* ---- events ---------------------------------------------------------------------------- */
+
+static void push(proc_t *p, const ribos_event_t *e)
+{
+    int last = (p->qt + QLEN - 1) % QLEN;
+    if (e->type == RIBOS_EV_MOUSE_MOVE && p->qh != p->qt && p->q[last].type == RIBOS_EV_MOUSE_MOVE &&
+        p->q[last].win == e->win) {
+        p->q[last] = *e;                        /* moves are merged */
+        return;
+    }
+    int next = (p->qt + 1) % QLEN;
+    if (next == p->qh)
+        p->qh = (p->qh + 1) % QLEN;             /* full: forget the oldest */
+    p->q[p->qt] = *e;
+    p->qt = next;
+}
+
+static bool pop(proc_t *p, ribos_event_t *e)
+{
+    if (p->qh == p->qt)
+        return false;
+    *e = p->q[p->qh];
+    p->qh = (p->qh + 1) % QLEN;
+    return true;
+}
+
+/* ---- program windows ---------------------------------------------------------------------- */
+
+static void pwin_paint(window_t *w)
+{
+    pwin_t *pw = w->data;
+    gfx_blit(0, 0, pw->width, pw->height, pw->pix, pw->width);
+}
+
+static void pwin_key(window_t *w, int key, int mods)
+{
+    pwin_t *pw = w->data;
+    if (!pw->p)
+        return;
+    ribos_event_t e = { RIBOS_EV_KEY, pw->id, key, mods, 0, 0, 0, 0 };
+    push(pw->p, &e);
+}
+
+static void pwin_mouse(window_t *w, int ev, int x, int y, int buttons)
+{
+    pwin_t *pw = w->data;
+    if (!pw->p)
+        return;
+    int type = ev == EV_UP ? RIBOS_EV_MOUSE_UP : ev == EV_MOVE ? RIBOS_EV_MOUSE_MOVE : RIBOS_EV_MOUSE_DOWN;
+    ribos_event_t e = { type, pw->id, 0, input_mods(), x, y, buttons, ev == EV_DBLCLICK ? 2 : 1 };
+    push(pw->p, &e);
+}
+
+static bool pwin_close(window_t *w)
+{
+    pwin_t *pw = w->data;
+    if (!pw->p)
+        return true;
+    ribos_event_t e = { RIBOS_EV_CLOSE, pw->id, 0, 0, 0, 0, 0, 0 };
+    push(pw->p, &e);
+    return false;                               /* the program decides */
+}
+
+static void pwin_destroy(window_t *w)
+{
+    pwin_t *pw = w->data;
+    if (pw->p && pw->id >= 1 && pw->id <= MAX_PWIN && pw->p->wins[pw->id - 1] == pw)
+        pw->p->wins[pw->id - 1] = NULL;
+    kfree(pw->pix);
+    kfree(pw);
+}
+
+proc_t *proc_of_window(window_t *w)
+{
+    if (!w || w->on_paint != pwin_paint)
+        return NULL;
+    pwin_t *pw = w->data;
+    return pw->p;
+}
+
+static int win_create(proc_t *p, const char *title, int width, int height)
+{
+    int slot = -1;
+    for (int i = 0; i < MAX_PWIN && slot < 0; i++)
+        if (!p->wins[i])
+            slot = i;
+    if (slot < 0)
+        return -1;
+    width = CLAMP(width, 16, 1024);
+    height = CLAMP(height, 16, 768);
+    pwin_t *pw = kzalloc(sizeof *pw);
+    if (!pw)
+        return -1;
+    pw->pix = kmalloc(width * height * 4);
+    if (!pw->pix) {
+        kfree(pw);
+        return -1;
+    }
+    memset32(pw->pix, COL_WHITE, width * height);
+    window_t *w = wm_create(title, ICON_APP);
+    if (!w) {
+        kfree(pw->pix);
+        kfree(pw);
+        return -1;
+    }
+    pw->p = p;
+    pw->id = slot + 1;
+    pw->w = w;
+    pw->width = width;
+    pw->height = height;
+    p->wins[slot] = pw;
+    w->data = pw;
+    w->bg = COL_WHITE;
+    w->resizable = false;
+    w->no_maximize = true;
+    w->on_paint = pwin_paint;
+    w->on_key = pwin_key;
+    w->on_mouse = pwin_mouse;
+    w->on_close = pwin_close;
+    w->on_destroy = pwin_destroy;
+    wm_set_client_size(w, width, height);
+    wm_invalidate();
+    return pw->id;
+}
+
+static pwin_t *pwin_get(proc_t *p, int64_t id)
+{
+    return id >= 1 && id <= MAX_PWIN ? p->wins[id - 1] : NULL;
+}
+
+/* ---- memory a program hands us --------------------------------------------------------------- */
+
+static void *uptr(proc_t *p, uint64_t va, uint64_t len)
+{
+    if (va < RIBOS_USER_BASE || len > p->size || va - RIBOS_USER_BASE > p->size - len)
+        return NULL;
+    return (void *)(p->mem + (uintptr_t)(va - RIBOS_USER_BASE));
+}
+
+static bool ustr(proc_t *p, uint64_t va, char *out, size_t max)
+{
+    if (va < RIBOS_USER_BASE || va - RIBOS_USER_BASE >= p->size)
+        return false;
+    const char *s = (const char *)(p->mem + (uintptr_t)(va - RIBOS_USER_BASE));
+    size_t avail = p->size - (va - RIBOS_USER_BASE);
+    for (size_t i = 0; i < max && i < avail; i++) {
+        out[i] = s[i];
+        if (!s[i])
+            return true;
+    }
+    out[max - 1] = 0;
+    return max > 0 && avail >= max;
+}
+
+/* ---- console ------------------------------------------------------------------------------------ */
+
+static bool console_alive(window_t *w)
+{
+    for (int i = 0; i < wm_count(); i++)
+        if (wm_get(i) == w)
+            return true;
+    return false;
+}
+
+static window_t *console_of(proc_t *p)
+{
+    if (!p->console || !console_alive(p->console))
+        p->console = terminal_console(p->name);
+    return p->console;
+}
+
+void proc_console_input(proc_t *p, const char *line)
+{
+    if (!alive(p))
+        return;
+    int n = strlen(line);
+    if (p->inlen + n + 1 >= (int)sizeof p->in)
+        n = sizeof p->in - p->inlen - 2;
+    if (n < 0)
+        return;
+    memcpy(p->in + p->inlen, line, n);
+    p->inlen += n;
+    p->in[p->inlen++] = '\n';
+    p->inready = true;
+}
+
+bool proc_console_is(proc_t *p, window_t *console) { return alive(p) && p->console == console; }
+
+void proc_console_closed(window_t *console)
+{
+    for (int i = 0; i < nprocs; i++)
+        if (procs[i]->console == console) {
+            procs[i]->console = NULL;
+            if (procs[i]->state == P_WAIT_INPUT && procs[i] != current)
+                proc_kill(procs[i]);            /* reading from a closed console: end it */
+        }
+}
+
+/* ---- system calls ---------------------------------------------------------------------------------- */
+
+static int64_t sys_list(proc_t *p, const char *path, char *buf, uint64_t max)
+{
+    file_t *list[FS_MAX_FILES];
+    char dir[FS_PATH_MAX];
+    fs_normalize(path, dir);
+    if (!fs_is_dir(dir))
+        return -1;
+    int n = fs_list(dir, list, FS_MAX_FILES, false);
+    uint64_t used = 0;
+    for (int i = 0; i < n; i++) {
+        const char *b = fs_basename(list[i]->name);
+        size_t len = strlen(b);
+        if (used + len + 2 > max)
+            break;
+        memcpy(buf + used, b, len);
+        used += len;
+        if (list[i]->dir)
+            buf[used++] = '/';
+        buf[used++] = '\n';
+    }
+    if (used < max)
+        buf[used] = 0;
+    (void)p;
+    return used;
+}
+
+int proc_syscall(uint64_t nr, uint64_t *a)
+{
+    proc_t *p = current;
+    if (!p)
+        return SYSCALL_EXIT;
+    int64_t r = -1;
+    char s1[FS_PATH_MAX], s2[512];
+    switch (nr) {
+    case SYS_EXIT:
+        p->exit_code = (int)a[0];
+        return SYSCALL_EXIT;
+    case SYS_WRITE: {
+        const char *buf = uptr(p, a[1], a[2]);
+        if ((a[0] == 1 || a[0] == 2) && buf) {
+            window_t *c = console_of(p);
+            if (c)
+                terminal_write(c, buf, (int)a[2]);
+            r = a[2];
+        }
+        break;
+    }
+    case SYS_READ:
+        if (a[0] != 0 || !uptr(p, a[1], a[2]) || !a[2])
+            break;
+        console_of(p);
+        p->read_ptr = a[1];
+        p->read_max = a[2];
+        p->state = P_WAIT_INPUT;
+        return SYSCALL_BLOCK;
+    case SYS_TIME_MS:
+        r = timer_ms();
+        break;
+    case SYS_SLEEP:
+        p->wake_at = timer_ms() + (uint32_t)MIN(a[0], 86400000ULL);
+        p->state = P_SLEEP;
+        arch_frame_set_result(p->frame, 0);
+        a[0] = 0;
+        return SYSCALL_BLOCK;
+    case SYS_LOCALTIME: {
+        ribos_time_t *t = uptr(p, a[0], sizeof *t);
+        if (t) {
+            rtc_time_t now;
+            local_time(&now);
+            *t = (ribos_time_t){ now.sec, now.min, now.hour, now.day, now.month, now.year, now.weekday };
+            r = 0;
+        }
+        break;
+    }
+    case SYS_RANDOM:
+        r = rand32();
+        break;
+    case SYS_SBRK: {
+        int64_t inc = (int64_t)a[0];
+        uint64_t nb = p->brk + inc;
+        if (nb >= p->brk_start && nb <= p->brk_limit) {
+            r = p->brk;
+            p->brk = nb;
+        }
+        break;
+    }
+    case SYS_WIN_CREATE:
+        if (ustr(p, a[0], s2, 64))
+            r = win_create(p, s2, (int)a[1], (int)a[2]);
+        break;
+    case SYS_WIN_UPDATE: {
+        pwin_t *pw = pwin_get(p, a[0]);
+        uint64_t stride = a[2] ? a[2] : (pw ? (uint64_t)pw->width : 0);
+        if (!pw || stride < (uint64_t)pw->width)
+            break;
+        const uint32_t *src = uptr(p, a[1], ((uint64_t)(pw->height - 1) * stride + pw->width) * 4);
+        if (!src)
+            break;
+        for (int y = 0; y < pw->height; y++)
+            memcpy(pw->pix + y * pw->width, src + y * stride, pw->width * 4);
+        wm_invalidate();
+        r = 0;
+        break;
+    }
+    case SYS_WIN_CLOSE: {
+        pwin_t *pw = pwin_get(p, a[0]);
+        if (pw) {
+            p->wins[pw->id - 1] = NULL;
+            pw->p = NULL;
+            wm_destroy(pw->w);
+            r = 0;
+        }
+        break;
+    }
+    case SYS_WIN_TITLE: {
+        pwin_t *pw = pwin_get(p, a[0]);
+        if (pw && ustr(p, a[1], s2, 64)) {
+            wm_set_title(pw->w, s2);
+            r = 0;
+        }
+        break;
+    }
+    case SYS_WAIT_EVENT:
+    case SYS_POLL_EVENT: {
+        ribos_event_t *e = uptr(p, a[0], sizeof *e);
+        if (!e)
+            break;
+        if (pop(p, e)) {
+            r = 1;
+            break;
+        }
+        int64_t timeout = nr == SYS_POLL_EVENT ? 0 : (int64_t)a[1];
+        if (timeout == 0) {
+            r = 0;
+            break;
+        }
+        p->wait_ptr = a[0];
+        p->timed = timeout > 0;
+        p->wake_at = timer_ms() + (uint32_t)MIN((uint64_t)MAX(timeout, 0), 86400000ULL);
+        p->state = P_WAIT_EVENT;
+        return SYSCALL_BLOCK;
+    }
+    case SYS_FILE_READ: {
+        void *buf = uptr(p, a[1], a[2]);
+        file_t *f = ustr(p, a[0], s1, sizeof s1) ? fs_find(s1) : NULL;
+        if (buf && f && !f->dir) {
+            r = MIN((uint64_t)f->size, a[2]);
+            memcpy(buf, f->data, r);
+        }
+        break;
+    }
+    case SYS_FILE_WRITE: {
+        void *buf = uptr(p, a[1], a[2]);
+        if ((buf || !a[2]) && ustr(p, a[0], s1, sizeof s1) && fs_write(s1, buf, a[2])) {
+            files_changed();
+            r = 0;
+        }
+        break;
+    }
+    case SYS_FILE_SIZE: {
+        file_t *f = ustr(p, a[0], s1, sizeof s1) ? fs_find(s1) : NULL;
+        r = !f ? -1 : f->dir ? -2 : (int64_t)f->size;
+        if (!f && ustr(p, a[0], s1, sizeof s1) && fs_is_dir(s1))
+            r = -2;                             /* the top folder */
+        break;
+    }
+    case SYS_FILE_DELETE:
+        if (ustr(p, a[0], s1, sizeof s1) && fs_trash(s1)) {
+            files_changed();
+            r = 0;
+        }
+        break;
+    case SYS_LIST_DIR: {
+        char *buf = uptr(p, a[1], a[2]);
+        if (buf && ustr(p, a[0], s1, sizeof s1))
+            r = sys_list(p, s1, buf, a[2]);
+        break;
+    }
+    case SYS_MESSAGE: {
+        char text[512];
+        if (ustr(p, a[0], s2, 64) && ustr(p, a[1], text, sizeof text)) {
+            wm_message_icon(s2, text, ICON_INFO);
+            r = 0;
+        }
+        break;
+    }
+    case SYS_RUN: {
+        char arg[FS_PATH_MAX] = "";
+        if (!ustr(p, a[0], s1, sizeof s1) || (a[1] && !ustr(p, a[1], arg, sizeof arg)))
+            break;
+        char path[FS_PATH_MAX];
+        if (app_find(s1))
+            r = app_run(s1, arg[0] ? arg : NULL) ? 0 : -1;
+        else if (proc_find(s1, "", path))
+            r = proc_spawn(path, arg, NULL) ? 0 : -1;
+        else if (fs_find(s1))
+            r = app_open_file(s1) ? 0 : -1;
+        break;
+    }
+    }
+    a[0] = (uint64_t)r;
+    return SYSCALL_DONE;
+}
+
+/* ---- running --------------------------------------------------------------------------------------- */
+
+static void finish(proc_t *p, bool crashed)
+{
+    for (int i = 0; i < MAX_PWIN; i++) {
+        pwin_t *pw = p->wins[i];
+        if (!pw)
+            continue;
+        p->wins[i] = NULL;
+        pw->p = NULL;
+        wm_destroy(pw->w);
+    }
+    if (p->console && console_alive(p->console))
+        terminal_program_ended(p->console, p, crashed ? -1 : p->exit_code);
+    if (crashed) {
+        char msg[400];
+        ksnprintf(msg, sizeof msg, "%s has encountered a problem and needs to close. We are sorry for the "
+                                   "inconvenience.\n\n%s", p->name, arch_user_fault());
+        wm_message_icon(p->name, msg, ICON_ERROR);
+    }
+    kprintf("proc: %s (pid %d) %s, code %d\n", p->name, p->pid, crashed ? "crashed" : "ended", p->exit_code);
+    p->state = P_DEAD;
+    wm_invalidate();
+}
+
+static void reap(void)
+{
+    int n = 0;
+    for (int i = 0; i < nprocs; i++) {
+        proc_t *p = procs[i];
+        if (p->state != P_DEAD || p == current) {
+            procs[n++] = p;
+            continue;
+        }
+        arch_as_destroy(p->as);
+        kfree(p->raw);
+        kfree(p);
+    }
+    nprocs = n;
+}
+
+void proc_kill(proc_t *p)
+{
+    if (!alive(p))
+        return;
+    p->exit_code = -1;
+    finish(p, false);
+    reap();
+}
+
+static void wake(proc_t *p, uint32_t now)
+{
+    switch (p->state) {
+    case P_SLEEP:
+        if ((int32_t)(now - p->wake_at) >= 0)
+            p->state = P_READY;
+        break;
+    case P_WAIT_EVENT: {
+        ribos_event_t *e = uptr(p, p->wait_ptr, sizeof *e);
+        if (e && pop(p, e)) {
+            arch_frame_set_result(p->frame, 1);
+            p->state = P_READY;
+        } else if (p->timed && (int32_t)(now - p->wake_at) >= 0) {
+            arch_frame_set_result(p->frame, 0);
+            p->state = P_READY;
+        }
+        break;
+    }
+    case P_WAIT_INPUT:
+        if (p->inready) {
+            char *buf = uptr(p, p->read_ptr, p->read_max);
+            int n = MIN((uint64_t)p->inlen, p->read_max);
+            if (buf)
+                memcpy(buf, p->in, n);
+            memmove(p->in, p->in + n, p->inlen - n);
+            p->inlen -= n;
+            p->inready = p->inlen > 0;
+            arch_frame_set_result(p->frame, buf ? n : -1);
+            p->state = P_READY;
+        } else if (!p->console) {
+            arch_frame_set_result(p->frame, 0);         /* end of input */
+            p->state = P_READY;
+        }
+        break;
+    }
+}
+
+void proc_schedule(void)
+{
+    if (!nprocs)
+        return;
+    uint32_t now = timer_ms();
+    for (int i = 0; i < nprocs; i++)
+        wake(procs[i], now);
+    uint32_t start = timer_ms();
+    for (int k = 0; k < nprocs; k++) {
+        int i = (rr + k) % nprocs;
+        proc_t *p = procs[i];
+        if (p->state != P_READY)
+            continue;
+        current = p;
+        uint32_t t0 = timer_ms();
+        int reason = arch_user_run(p->as, p->frame, SLICE_MS);
+        uint32_t spent = timer_ms() - t0;
+        p->cpu_ms += spent;
+        cpu_total += spent;
+        current = NULL;
+        if (reason == USER_EXITED)
+            finish(p, false);
+        else if (reason == USER_FAULT)
+            finish(p, true);
+        if (timer_ms() - start >= BUDGET_MS) {
+            rr = i + 1;
+            break;
+        }
+    }
+    rr++;
+    reap();
+}
+
+bool proc_busy(void)
+{
+    for (int i = 0; i < nprocs; i++)
+        if (procs[i]->state == P_READY)
+            return true;
+    return false;
+}
+
+void proc_info(proc_t *p, proc_info_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->pid = p->pid;
+    strlcpy(out->name, p->name, sizeof out->name);
+    out->mem_kb = (uint32_t)((p->brk - RIBOS_USER_BASE) / 1024 + 64);
+    out->cpu_ms = p->cpu_ms;
+    out->state = state_names[CLAMP(p->state, 0, 4)];
+    for (int i = 0; i < MAX_PWIN; i++)
+        out->windows += p->wins[i] != NULL;
+}
+
+/* ---- the samples built into the kernel ----------------------------------------------------------------- */
+
+void proc_install_samples(void)
+{
+    bool changed = false;
+    for (int i = 0; i < embedded_program_count; i++) {
+        const embedded_prog_t *e = &embedded_programs[i];
+        char path[FS_PATH_MAX];
+        fs_join(PROGRAMS_DIR, e->name, path);
+        uint32_t size = e->end - e->start;
+        file_t *f = fs_find(path);
+        if (f && f->size == size && !memcmp(f->data, e->start, size))
+            continue;
+        fs_write_nosync(path, e->start, size);
+        changed = true;
+    }
+    if (changed)
+        fs_sync();
+}

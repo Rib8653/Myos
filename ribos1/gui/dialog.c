@@ -11,7 +11,7 @@
 #define FILE_ROWS 9
 #define ROW 18
 
-enum { D_MESSAGE, D_CONFIRM, D_PROMPT, D_RUN, D_SHUTDOWN, D_FILE };
+enum { D_MESSAGE, D_CONFIRM, D_PROMPT, D_RUN, D_SHUTDOWN, D_FILE, D_TURNOFF, D_LOGOFF };
 enum { B_OK, B_CANCEL, B_BROWSE, B_UP };
 
 static struct {
@@ -34,6 +34,7 @@ static struct {
     bool moving;
     int move_dx, move_dy;
     int choice;                 /* Shut Down's radio buttons */
+    bool secret;                /* a password: shown as dots */
     /* the file browser */
     bool save;
     char folder[FS_PATH_MAX];
@@ -89,6 +90,11 @@ static void set_buttons(int n, const char *a, int ia, const char *b, int ib, con
 
 static void button_rect(int i, int *x, int *y)
 {
+    if (dlg.kind == D_TURNOFF || dlg.kind == D_LOGOFF) {    /* Cancel, bottom right */
+        *x = dlg.x + dlg.w - BTN_W - 12;
+        *y = dlg.y + dlg.h - BTN_H - 10;
+        return;
+    }
     if (dlg.kind == D_FILE) {               /* down the right-hand side */
         *x = dlg.x + dlg.w - BTN_W - 12;
         *y = dlg.y + dlg.h - 2 * (BTN_H + 6) - 6 + i * (BTN_H + 6);
@@ -172,6 +178,13 @@ void wm_prompt(const char *title, const char *label, const char *initial,
     place(360, TITLE_H + 6 + 16 + FONT_H + 6 + 22 + 18 + BTN_H + 14);
 }
 
+void wm_prompt_secret(const char *title, const char *label,
+                      void (*cb)(void *ctx, bool ok, const char *text), void *ctx)
+{
+    wm_prompt(title, label, "", cb, ctx);
+    dlg.secret = true;
+}
+
 void wm_run_dialog(void)
 {
     open_common(D_RUN, "Run", "Type the name of a program, folder or document, and RibOS will open it for you.",
@@ -181,8 +194,28 @@ void wm_run_dialog(void)
     place(370, TITLE_H + 6 + 16 + 40 + 16 + 22 + 18 + BTN_H + 14);
 }
 
+void wm_turn_off_dialog(void)
+{
+    open_common(D_TURNOFF, "Turn off RibOS", "", ICON_NONE);
+    set_buttons(1, "Cancel", B_CANCEL, NULL, 0, NULL, 0);
+    place(312, 198);
+    dlg.y = (scr_h - dlg.h) / 2;
+}
+
+void wm_log_off_dialog(void)
+{
+    open_common(D_LOGOFF, "Log Off RibOS", "", ICON_NONE);
+    set_buttons(1, "Cancel", B_CANCEL, NULL, 0, NULL, 0);
+    place(312, 198);
+    dlg.y = (scr_h - dlg.h) / 2;
+}
+
 void wm_shutdown_dialog(void)
 {
+    if (theme.xp) {
+        wm_turn_off_dialog();
+        return;
+    }
     open_common(D_SHUTDOWN, "Shut Down RibOS", "Are you sure you want to:", ICON_SHUTDOWN);
     set_buttons(2, "Yes", B_OK, "No", B_CANCEL, NULL, 0);
     place(330, TITLE_H + 6 + 16 + 20 + 2 * 22 + 20 + BTN_H + 14);
@@ -273,28 +306,94 @@ static void draw_file_browser(int cx, int cy)
     ui_edit(cx + 72, ny, dlg.w - 24 - 72 - BTN_W - 12, dlg.input, dlg.caret);
 }
 
+/* the three (or two) big round buttons of Turn Off and Log Off */
+static int big_count(void) { return dlg.kind == D_TURNOFF ? 3 : 2; }
+
+static void big_rect(int i, int *x, int *y)
+{
+    int n = big_count();
+    *x = dlg.x + dlg.w * (i + 1) / (n + 1) - 17;
+    *y = dlg.y + 68;
+}
+
+static void big_button(int i, int x, int y)
+{
+    static const uint32_t off_colors[3][2] = { { 0xF5C060, 0xD7891C }, { 0xF07050, 0xC0300E }, { 0x6CCB6C, 0x2B8A2B } };
+    static const uint32_t log_colors[2][2] = { { 0x6CCB6C, 0x2B8A2B }, { 0xF5C060, 0xD7891C } };
+    const uint32_t *c = dlg.kind == D_TURNOFF ? off_colors[i] : log_colors[i];
+    bool down = dlg.pressed == 20 + i;
+    gfx_gradient(x + 1, y + 1, 32, 32, down ? c[1] : c[0], down ? c[0] : c[1]);
+    ui_round_outline(x, y, 34, 34, COL_WHITE);
+    ui_round_outline(x + 1, y + 1, 32, 32, color_mix(c[1], COL_BLACK, 60));
+    int cx = x + 17, cy = y + 17;
+    if (dlg.kind == D_TURNOFF && i == 0) {                  /* stand by: a moon */
+        gfx_fill_circle(cx, cy, 9, COL_WHITE);
+        gfx_fill_circle(cx + 5, cy - 3, 8, color_mix(c[0], c[1], 128));
+    } else if (dlg.kind == D_TURNOFF && i == 1) {           /* turn off: the power sign */
+        gfx_circle(cx, cy + 1, 9, COL_WHITE);
+        gfx_circle(cx, cy + 1, 8, COL_WHITE);
+        gfx_fill(cx - 3, cy - 10, 7, 6, color_mix(c[0], c[1], 110));
+        gfx_fill(cx - 1, cy - 10, 3, 11, COL_WHITE);
+    } else if (dlg.kind == D_TURNOFF) {                     /* restart: an arrow going round */
+        gfx_circle(cx, cy, 9, COL_WHITE);
+        gfx_circle(cx, cy, 8, COL_WHITE);
+        gfx_fill(cx - 10, cy - 3, 8, 8, color_mix(c[0], c[1], 128));
+        for (int k = 0; k < 5; k++)
+            gfx_hline(cx - 13 + k, cy - 2 + k, 9 - 2 * k, COL_WHITE);
+    } else if (i == 0) {                                    /* switch user */
+        gfx_fill_circle(cx - 4, cy - 5, 4, COL_WHITE);
+        gfx_fill(cx - 9, cy, 10, 9, COL_WHITE);
+        gfx_fill_circle(cx + 5, cy - 3, 4, 0xDDF5DD);
+        gfx_fill(cx + 1, cy + 2, 9, 7, 0xDDF5DD);
+    } else {                                                /* log off: a key */
+        gfx_fill_circle(cx - 5, cy, 5, COL_WHITE);
+        gfx_fill(cx - 2, cy - 1, 13, 3, COL_WHITE);
+        gfx_fill(cx + 6, cy + 2, 2, 4, COL_WHITE);
+        gfx_fill(cx + 9, cy + 2, 2, 3, COL_WHITE);
+    }
+    static const char *const off_labels[3] = { "Stand By", "Turn Off", "Restart" };
+    static const char *const log_labels[2] = { "Switch User", "Log Off" };
+    const char *label = dlg.kind == D_TURNOFF ? off_labels[i] : log_labels[i];
+    gfx_text(cx - gfx_text_width(label) / 2, y + 40, label, COL_WHITE, COL_NONE);
+}
+
+static void draw_big_box(void)
+{
+    int x = dlg.x, y = dlg.y, w = dlg.w, h = dlg.h;
+    gfx_gradient(x, y, w, 48, 0x0E3BAA, 0x0A2E8C);
+    gfx_text_font(&font_large, x + 14, y + 12, dlg.title, COL_WHITE);
+    logo_draw(x + w - 44, y + 8, 32);
+    gfx_gradient(x, y + 48, w, h - 96, 0x7891E0, 0x4F6FD6);
+    gfx_hline(x, y + 48, w, 0xA7BEF0);
+    gfx_fill(x, y + h - 48, w, 48, 0x0A2E8C);
+    gfx_rect(x - 1, y - 1, w + 2, h + 2, 0x001A60);
+    for (int i = 0; i < big_count(); i++) {
+        int bx, by;
+        big_rect(i, &bx, &by);
+        big_button(i, bx, by);
+    }
+}
+
 void dlg_draw(void)
 {
     if (!dlg.open)
         return;
     gfx_reset_view();
+    if (dlg.kind == D_TURNOFF || dlg.kind == D_LOGOFF) {
+        gfx_grayscale(0, 0, scr_w, scr_h);
+        draw_big_box();
+        int bx, by;
+        button_rect(0, &bx, &by);
+        ui_button(bx, by, BTN_W, BTN_H, "Cancel", dlg.pressed == 0, false);
+        return;
+    }
     if (dlg.kind == D_SHUTDOWN) {               /* the rest of the screen dims */
         for (int y = 0; y < scr_h; y++)
             for (int x = (y & 1); x < scr_w; x += 2)
                 gfx_pixel(x, y, COL_BLACK);
     }
     int x = dlg.x, y = dlg.y, w = dlg.w, h = dlg.h;
-    gfx_fill(x, y, w, h, theme.face);
-    ui_window_frame(x, y, w, h);
-    wm_draw_caption(x + 3, y + 3, w - 6, ICON_NONE, true);
-    gfx_text_bold(x + 6, y + 4, dlg.title, theme.title_active_text);
-    int bx = x + w - 3 - 2 - 16, by = y + 3 + 2;   /* the close button */
-    gfx_fill(bx, by, 16, 14, theme.face);
-    ui_bevel(bx, by, 16, 14, true);
-    for (int i = 0; i < 7; i++) {
-        gfx_fill(bx + 4 + i, by + 3 + i, 2, 1, theme.button_text);
-        gfx_fill(bx + 10 - i, by + 3 + i, 2, 1, theme.button_text);
-    }
+    wm_paint_window(x, y, w, h, dlg.title, ICON_NONE, true);
 
     int cx = x + 12, cy = client_y() + 16;
     switch (dlg.kind) {
@@ -305,7 +404,15 @@ void dlg_draw(void)
         break;
     case D_PROMPT:
         gfx_text(cx, cy, dlg.label, theme.button_text, COL_NONE);
-        ui_edit(cx, cy + FONT_H + 6, w - 24, dlg.input, dlg.caret);
+        if (dlg.secret) {
+            char stars[FS_PATH_MAX];
+            int n = strlen(dlg.input);
+            memset(stars, '*', n);
+            stars[n] = 0;
+            ui_edit(cx, cy + FONT_H + 6, w - 24, stars, dlg.caret);
+        } else {
+            ui_edit(cx, cy + FONT_H + 6, w - 24, dlg.input, dlg.caret);
+        }
         break;
     case D_RUN:
         icon_draw(ICON_RUN, cx, cy);
@@ -500,7 +607,23 @@ static int button_at(int x, int y)
 void dlg_press(bool dbl)
 {
     int x = ptr_x, y = ptr_y;
-    if (ui_hit(x, y, dlg.x + dlg.w - 21, dlg.y + 5, 16, 14)) {
+    if (dlg.kind == D_TURNOFF || dlg.kind == D_LOGOFF) {
+        for (int i = 0; i < big_count(); i++) {
+            int bx, by;
+            big_rect(i, &bx, &by);
+            if (ui_hit(x, y, bx, by, 34, 34)) {
+                dlg.pressed = 20 + i;
+                wm_invalidate();
+                return;
+            }
+        }
+        dlg.pressed = button_at(x, y);
+        wm_invalidate();
+        return;
+    }
+    int cbx, cby;
+    wm_close_button_xy(dlg.x, dlg.y, dlg.w, &cbx, &cby);
+    if (ui_hit(x, y, cbx, cby, wm_button_w(), wm_button_h())) {
         finish(B_CANCEL);
         return;
     }
@@ -564,6 +687,22 @@ void dlg_release(void)
     int was = dlg.pressed;
     dlg.pressed = -1;
     wm_invalidate();
+    if (was >= 20) {                                        /* a big round button */
+        int bx, by, kind = dlg.kind;
+        big_rect(was - 20, &bx, &by);
+        if (!ui_hit(ptr_x, ptr_y, bx, by, 34, 34))
+            return;
+        dlg.open = false;
+        if (kind == D_TURNOFF && was == 20)
+            wm_start_saver(1);
+        else if (kind == D_TURNOFF)
+            wm_end_session(was == 22);
+        else if (was == 20)
+            logon_start();
+        else
+            wm_log_off();
+        return;
+    }
     if (was < 0 || was != button_at(ptr_x, ptr_y))
         return;
     if (was == 10)

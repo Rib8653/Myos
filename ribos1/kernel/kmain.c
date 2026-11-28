@@ -7,6 +7,7 @@
 #include "net.h"
 #include "fs.h"
 #include "apps.h"
+#include "proc.h"
 
 extern char kernel_start[], kernel_end[];
 
@@ -57,7 +58,9 @@ void kmain(void)
     boot_log("Display: %dx%d, %s", scr_w, scr_h, gfx_driver_name());
     boot_log("Input: %s", input_init());
     block_probe();
+    block_scan_partitions();
     fs_init();
+    proc_install_samples();
     settings_load();
     boot_log("Disk: %s", fs_disk_status());
     net_init();
@@ -72,6 +75,13 @@ void kmain(void)
     splash_done();
 
     wm_init();
+    bool from_cd = boot_info.boot_media == BOOT_CD && !strstr(boot_info.cmdline, "nosetup");
+    if (from_cd || strstr(boot_info.cmdline, "setup"))
+        setup_start();                  /* install, or try RibOS from the CD */
+    else if (users_installed())
+        logon_start();                  /* the Welcome screen */
+    else
+        logon_auto();                   /* straight to the desktop */
     if (show_welcome)
         app_run("WELCOME.EXE", NULL);
     wm_run();

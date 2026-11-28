@@ -1,0 +1,262 @@
+/* RibOS - the Start menu in the XP look: a header with the user's picture
+ * and name, pinned and often-used programs on the left (with All Programs at
+ * the bottom), places and tools on a blue column on the right, and Log Off
+ * and Turn Off Computer along the bottom.
+ *
+ * It is an ordinary menu_t: the items' flags say where each one goes
+ * (MI_PINNED, MI_RIGHT, MI_FOOTER, MI_ALLPROG); menu.c asks this file where
+ * the items are and how to draw them. */
+#include "wm_internal.h"
+
+#define SM_W       380
+#define LEFT_W     190
+#define HEADER_H   60
+#define FOOTER_H   42
+#define PIN_H      44
+#define MFU_H      36
+#define RIGHT_H    28
+#define ALL_H      36
+#define SEP_H      9
+
+static bool is_sep(const menu_item_t *it) { return !strcmp(it->label, "-"); }
+
+static int item_h(const menu_item_t *it)
+{
+    if (it->flags & MI_FOOTER)
+        return FOOTER_H - 8;
+    if (is_sep(it))
+        return SEP_H;
+    if (it->flags & MI_RIGHT)
+        return RIGHT_H;
+    if (it->flags & MI_PINNED)
+        return PIN_H;
+    if (it->flags & MI_ALLPROG)
+        return ALL_H;
+    return MFU_H;
+}
+
+static int column_h(const menu_t *m, bool right)
+{
+    int h = 6;
+    for (int i = 0; i < m->count; i++) {
+        const menu_item_t *it = &m->items[i];
+        if (!(it->flags & MI_FOOTER) && !!(it->flags & MI_RIGHT) == right)
+            h += item_h(it);
+    }
+    return h;
+}
+
+void startxp_size(const menu_t *m, int *w, int *h)
+{
+    *w = SM_W;
+    *h = HEADER_H + MAX(column_h(m, false), column_h(m, true)) + FOOTER_H;
+}
+
+/* where item i is, relative to the menu's top-left corner */
+void startxp_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h)
+{
+    const menu_item_t *it = &m->items[i];
+    int body = HEADER_H + MAX(column_h(m, false), column_h(m, true));
+    if (it->flags & MI_FOOTER) {
+        int right = SM_W - 8;
+        for (int k = m->count - 1; k >= 0; k--) {
+            if (!(m->items[k].flags & MI_FOOTER))
+                continue;
+            int iw = gfx_text_width(m->items[k].label) + 40;
+            right -= iw;
+            if (k == i) {
+                *x = right;
+                *y = body + 4;
+                *w = iw;
+                *h = FOOTER_H - 8;
+                return;
+            }
+            right -= 4;
+        }
+    }
+    bool right_col = it->flags & MI_RIGHT;
+    int yy = HEADER_H + 3;
+    if (!right_col && (it->flags & MI_ALLPROG)) {        /* pinned to the bottom of the column */
+        *x = 0;
+        *y = body - ALL_H - 3;
+        *w = LEFT_W;
+        *h = ALL_H;
+        return;
+    }
+    for (int k = 0; k < m->count; k++) {
+        const menu_item_t *o = &m->items[k];
+        if ((o->flags & MI_FOOTER) || !!(o->flags & MI_RIGHT) != right_col)
+            continue;
+        if (k == i)
+            break;
+        yy += item_h(o);
+    }
+    *x = right_col ? LEFT_W : 0;
+    *y = yy;
+    *w = right_col ? SM_W - LEFT_W : LEFT_W;
+    *h = item_h(it);
+}
+
+int startxp_hit(const menu_t *m, int px, int py)
+{
+    for (int i = 0; i < m->count; i++) {
+        if (is_sep(&m->items[i]))
+            continue;
+        int x, y, w, h;
+        startxp_item_rect(m, i, &x, &y, &w, &h);
+        if (px >= x && px < x + w && py >= y && py < y + h)
+            return i;
+    }
+    return -1;
+}
+
+static void split(const char *label, char *a, char *b)
+{
+    const char *nl = strchr(label, '\n');
+    size_t n = nl ? (size_t)(nl - label) : strlen(label);
+    n = MIN(n, (size_t)63);
+    memcpy(a, label, n);
+    a[n] = 0;
+    strlcpy(b, nl ? nl + 1 : "", 64);
+}
+
+/* the user's picture: drawn from a few simple scenes */
+void user_picture(int x, int y, int size, int which)
+{
+    int s = size;
+    switch (which % 6) {
+    case 0:                                         /* a flower */
+        gfx_gradient(x, y, s, s, 0x9BD3F7, 0xDDF2FF);
+        for (int i = 0; i < 6; i++) {
+            double a = i * K_PI / 3;
+            gfx_fill_circle(x + s / 2 + (int)(s / 5 * k_cos(a)), y + s / 2 - 2 + (int)(s / 5 * k_sin(a)), s / 6, 0xF26FA8);
+        }
+        gfx_fill_circle(x + s / 2, y + s / 2 - 2, s / 8, 0xFFD23C);
+        gfx_fill(x + s / 2 - 1, y + s / 2 + s / 6, 3, s / 3, 0x3F8F2A);
+        break;
+    case 1:                                         /* a sunset over the sea */
+        gfx_gradient(x, y, s, s * 2 / 3, 0xF5A341, 0xF7D27A);
+        gfx_fill_circle(x + s / 2, y + s * 2 / 3, s / 5, 0xFFF0A0);
+        gfx_gradient(x, y + s * 2 / 3, s, s - s * 2 / 3, 0x2C6FB8, 0x123E7A);
+        break;
+    case 2:                                         /* a football */
+        gfx_gradient(x, y, s, s, 0x4CA64C, 0x2A7A2A);
+        gfx_fill_circle(x + s / 2, y + s / 2, s / 3, COL_WHITE);
+        gfx_fill_circle(x + s / 2, y + s / 2, s / 9, COL_BLACK);
+        for (int i = 0; i < 5; i++) {
+            double a = i * 2 * K_PI / 5;
+            gfx_fill_circle(x + s / 2 + (int)(s / 4 * k_cos(a)), y + s / 2 + (int)(s / 4 * k_sin(a)), s / 14, COL_BLACK);
+        }
+        break;
+    case 3:                                         /* a planet */
+        gfx_fill(x, y, s, s, 0x0A0A30);
+        gfx_fill_circle(x + s / 2, y + s / 2, s / 4, 0xE0A050);
+        gfx_line(x + 4, y + s / 2 + 6, x + s - 4, y + s / 2 - 6, 0xF0E0B0);
+        gfx_line(x + 4, y + s / 2 + 7, x + s - 4, y + s / 2 - 5, 0xF0E0B0);
+        gfx_pixel(x + 6, y + 6, COL_WHITE);
+        gfx_pixel(x + s - 9, y + 12, COL_WHITE);
+        break;
+    case 4:                                         /* a fish */
+        gfx_gradient(x, y, s, s, 0x2FA3D6, 0x0C5C9A);
+        gfx_fill_circle(x + s / 2 - 2, y + s / 2, s / 5, 0xFF8A20);
+        for (int i = 0; i < s / 5; i++)
+            gfx_vline(x + s / 2 + s / 6 + i, y + s / 2 - i, 2 * i + 1, 0xFF8A20);
+        gfx_fill(x + s / 2 - s / 8, y + s / 2 - 3, 3, 3, COL_BLACK);
+        break;
+    default:                                        /* mountains */
+        gfx_gradient(x, y, s, s, 0x6FB0F0, 0xC8E4FF);
+        for (int i = 0; i < s; i++) {
+            int h1 = s / 2 - ABS_DIFF(i, s / 3) * 2 / 3, h2 = s / 3 - ABS_DIFF(i, s * 3 / 4) / 2;
+            int top = s - MAX(h1, h2);
+            gfx_vline(x + i, y + top, s - top, h1 >= h2 ? 0x55606C : 0x3E4852);
+            if (h1 >= h2 && h1 > s / 2 - 6)
+                gfx_vline(x + i, y + top, 3, COL_WHITE);
+        }
+        break;
+    }
+}
+
+static void all_programs_arrow(int x, int y)
+{
+    gfx_fill(x, y, 16, 16, 0x2E9A2E);
+    ui_round_outline(x, y, 16, 16, 0x1E6A1E);
+    for (int i = 0; i < 5; i++)
+        gfx_vline(x + 6 + i, y + 3 + i, 10 - 2 * i, COL_WHITE);
+}
+
+void startxp_draw(const menu_t *m, int px, int py, int hover)
+{
+    int w, h;
+    startxp_size(m, &w, &h);
+    int body_y = py + HEADER_H, body_h = h - HEADER_H - FOOTER_H;
+    /* header, rounded at the top */
+    static const int inset[5] = { 5, 3, 2, 1, 1 };
+    for (int j = 0; j < HEADER_H; j++) {
+        int in = j < 5 ? inset[j] : 0;
+        gfx_hline(px + in, py + j, w - 2 * in,
+                  j < 2 ? theme.cap_top : color_mix(theme.cap_mid, theme.cap_bottom, j * 256 / HEADER_H));
+    }
+    gfx_fill(px + 8, py + 6, 48, 48, COL_WHITE);
+    ui_round_outline(px + 7, py + 5, 50, 50, color_mix(theme.cap_mid, COL_WHITE, 100));
+    user_picture(px + 10, py + 8, 44, current_user_picture());
+    gfx_text_font(&font_large_bold, px + 67, py + 19, current_user_name(), theme.cap_text_shadow);
+    gfx_text_font(&font_large_bold, px + 66, py + 18, current_user_name(), theme.title_active_text);
+    /* the orange line under the header */
+    gfx_hline(px, body_y, w, 0xE79A3C);
+    gfx_hline(px, body_y + 1, w, 0xF7C873);
+    /* columns */
+    gfx_fill(px, body_y + 2, LEFT_W, body_h - 2, COL_WHITE);
+    uint32_t right_bg = theme.title_active_text == COL_BLACK ? 0xEDEDF2 : color_mix(theme.pane_top, COL_WHITE, 150);
+    gfx_fill(px + LEFT_W, body_y + 2, w - LEFT_W, body_h - 2, right_bg);
+    gfx_vline(px + LEFT_W, body_y + 2, body_h - 2, color_mix(theme.pane_top, COL_WHITE, 60));
+    /* footer */
+    gfx_gradient(px, body_y + body_h, w, FOOTER_H, theme.cap_mid, theme.cap_bottom);
+    gfx_rect(px, py + 5, w, h - 5, color_mix(theme.frame, COL_BLACK, 50));
+
+    for (int i = 0; i < m->count; i++) {
+        const menu_item_t *it = &m->items[i];
+        int x, y, iw, ih;
+        startxp_item_rect(m, i, &x, &y, &iw, &ih);
+        x += px;
+        y += py;
+        if (is_sep(it)) {
+            int sx = x + 10, sw = iw - 20;
+            for (int k = 0; k < sw; k++)
+                gfx_pixel(sx + k, y + SEP_H / 2, color_mix(COL_WHITE, 0xC5C2B8, 256 - ABS_DIFF(k * 2, sw) * 256 / MAX(sw, 1)));
+            continue;
+        }
+        bool hot = i == hover, footer = it->flags & MI_FOOTER;
+        uint32_t fg = footer ? theme.title_active_text : hot ? theme.highlight_text : COL_BLACK;
+        if (hot && !footer)
+            gfx_fill(x + 2, y + 1, iw - 4, ih - 2, theme.highlight);
+        if (hot && footer)
+            gfx_fill(x, y, iw, ih, color_mix(theme.cap_mid, COL_WHITE, 60));
+        char a[64], b[64];
+        split(it->label, a, b);
+        if (footer) {
+            icon_draw(it->icon == ICON_NONE ? ICON_SHUTDOWN : it->icon, x + 2, y + 1);
+            gfx_text(x + 36, y + (ih - FONT_H) / 2, a, fg, COL_NONE);
+        } else if (it->flags & MI_RIGHT) {
+            icon_draw_small(it->icon, x + 8, y + (ih - 16) / 2);
+            if (it->flags & MI_DEFAULT)
+                gfx_text_bold(x + 30, y + (ih - FONT_H) / 2, a, hot ? fg : 0x0A246A);
+            else
+                gfx_text(x + 30, y + (ih - FONT_H) / 2, a, hot ? fg : 0x0A246A, COL_NONE);
+            if (it->sub)
+                ui_arrow(x + iw - 12, y + ih / 2 - 1, 3, fg);
+        } else if (it->flags & MI_ALLPROG) {
+            gfx_text_bold(x + iw / 2 - gfx_bold_width(a) / 2 - 10, y + (ih - FONT_H) / 2, a, fg);
+            all_programs_arrow(x + iw / 2 + gfx_bold_width(a) / 2, y + (ih - 16) / 2);
+        } else {
+            icon_draw(it->icon, x + 6, y + (ih - 32) / 2);
+            if (b[0]) {
+                gfx_text_bold(x + 44, y + ih / 2 - FONT_H + 2, a, fg);
+                gfx_text(x + 44, y + ih / 2 + 1, b, hot ? fg : 0x7F7F7F, COL_NONE);
+            } else if (it->flags & MI_DEFAULT) {
+                gfx_text_bold(x + 44, y + (ih - FONT_H) / 2, a, fg);
+            } else {
+                gfx_text(x + 44, y + (ih - FONT_H) / 2, a, fg, COL_NONE);
+            }
+        }
+    }
+}

@@ -44,7 +44,7 @@ SCREEN_W, SCREEN_H = 800, 600
 
 class Qemu:
     def __init__(self, kernel, outdir, arch="arm64", nic=None, disk=None, machine="virt",
-                 cpu="cortex-a72", extra=(), uefi=False, devices="mmio"):
+                 cpu="cortex-a72", extra=(), uefi=False, devices="mmio", no_cd=False):
         self.arch = arch
         self.outdir = outdir
         os.makedirs(outdir, exist_ok=True)
@@ -69,9 +69,10 @@ class Qemu:
                 with open(varsfile, "wb") as f:
                     f.truncate(os.path.getsize(code))
                 cmd += ["-drive", "if=pflash,format=raw,readonly=on,file=" + code,
-                        "-drive", "if=pflash,format=raw,file=" + varsfile,
-                        "-drive", "if=none,id=cd,media=cdrom,readonly=on,file=" + kernel,
-                        "-device", "usb-storage,drive=cd,bus=usb.0,bootindex=0"]
+                        "-drive", "if=pflash,format=raw,file=" + varsfile]
+                if not no_cd:
+                    cmd += ["-drive", "if=none,id=cd,media=cdrom,readonly=on,file=" + kernel,
+                            "-device", "usb-storage,drive=cd,bus=usb.0,bootindex=0"]
             else:
                 cmd += ["-kernel", kernel]
             if devices == "pci":
@@ -254,6 +255,9 @@ class Qemu:
 DEFAULT_SCRIPT = """
 desktop
 wait 1
+shot 00-start
+key t
+wait 2
 shot 01-desktop
 key esc
 key ctrl-esc
@@ -320,6 +324,7 @@ def main():
     ap.add_argument("--arch", default="arm64", choices=["arm64", "x86"])
     ap.add_argument("--nic")
     ap.add_argument("--disk")
+    ap.add_argument("--no-cd", action="store_true", help="--uefi: boot from --disk alone (an installed RibOS)")
     ap.add_argument("--machine", default="virt", help="arm64 machine, e.g. virt,gic-version=3")
     ap.add_argument("--cpu", default="cortex-a72")
     ap.add_argument("--qemu-arg", action="append", default=[], help="extra QEMU argument (repeatable)")
@@ -328,7 +333,8 @@ def main():
     args = ap.parse_args()
     script = open(args.script).read() if args.script else DEFAULT_SCRIPT
     q = Qemu(args.kernel, args.outdir, arch=args.arch, nic=args.nic, disk=args.disk,
-             machine=args.machine, cpu=args.cpu, extra=args.qemu_arg, uefi=args.uefi, devices=args.devices)
+             machine=args.machine, cpu=args.cpu, extra=args.qemu_arg, uefi=args.uefi, devices=args.devices,
+             no_cd=args.no_cd)
     try:
         run_script(q, script)
     finally:

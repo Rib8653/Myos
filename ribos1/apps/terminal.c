@@ -2,6 +2,7 @@
 #include "apps.h"
 #include "fs.h"
 #include "net.h"
+#include "proc.h"
 
 #define MAX_LINES 300
 #define LINE_LEN  160
@@ -17,7 +18,9 @@ typedef struct {
     char cwd[FS_PATH_MAX];        /* "" is C:\ */
 
     /* background job: ping / nslookup */
-    enum { JOB_NONE, JOB_RESOLVE, JOB_PING } job;
+    enum { JOB_NONE, JOB_RESOLVE, JOB_PING, JOB_PROGRAM } job;
+    bool open_line;               /* the last line was printed without a newline */
+    bool standalone;              /* a console window opened for a program */
     bool     job_then_ping;
     uint32_t ping_ip;
     int      ping_total, ping_sent, ping_recv;
@@ -134,13 +137,27 @@ static void paint(window_t *w)
     term_t *t = w->data;
     int cols = MAX((w->cw - 8) / FONT_W, 1), vis = MAX((w->ch - 8) / FONT_H, 1);
     char prompt[LINE_LEN + FS_PATH_MAX];
-    bool busy = t->job != JOB_NONE;
-    prompt_text(t, prompt, sizeof prompt);
-    int total = t->count + (busy ? 0 : 1);
+    bool busy = t->job != JOB_NONE && t->job != JOB_PROGRAM;
+    int merged = 0;
+    if (t->job == JOB_PROGRAM) {               /* what is being typed for the program */
+        if (t->open_line && t->count) {
+            ksnprintf(prompt, sizeof prompt, "%s%s", line(t, t->count - 1), t->input);
+            merged = 1;
+        } else {
+            strlcpy(prompt, t->input, sizeof prompt);
+        }
+        busy = false;
+    } else {
+        prompt_text(t, prompt, sizeof prompt);
+    }
+    if (t->job == JOB_NONE && t->standalone)
+        busy = true;                            /* the program has finished */
+    int stored = t->count - merged;
+    int total = stored + (busy ? 0 : 1);
     int row = vis - 1 + t->scroll;
     for (int i = total - 1; i >= 0 && row >= 0; i--) {
-        const char *s = i < t->count ? line(t, i) : prompt;
-        bool is_prompt = i >= t->count;
+        const char *s = i < stored ? line(t, i) : prompt;
+        bool is_prompt = i >= stored;
         int len = strlen(s), nrows = len ? (len + cols - 1) / cols : 1;
         if (is_prompt && len % cols == 0 && len)
             nrows++;    /* room for the cursor */
@@ -410,6 +427,8 @@ static void format_cb(void *ctx, bool ok)
         print(w->data, fs_format() ? "Disk formatted." : "No disk found, or it could not be written.");
 }
 
+static void start_program(window_t *w, const char *path, int argc, char **argv);
+
 static void execute(window_t *w, char *cmdline)
 {
     term_t *t = w->data;
@@ -553,6 +572,7 @@ static void execute(window_t *w, char *cmdline)
         char path[FS_PATH_MAX];
         if (argc < 2) print(t, "Usage: START program [file]");
         else if (app_find(a1)) app_run(a1, argc > 2 && resolve(t, argv[2], path) ? path : NULL);
+        else if (proc_find(a1, t->cwd, path) && proc_check(path) == PROG_OK) proc_spawn(path, argc > 2 ? argv[2] : NULL, NULL);
         else if (resolve(t, a1, path) && fs_find(path)) app_open_file(path);
         else print(t, "Bad command or file name: %s", a1);
     } else if (!strcasecmp(c, "mem")) {
@@ -632,7 +652,95 @@ static void execute(window_t *w, char *cmdline)
     } else if (app_find(c)) {
         app_run(c, a1[0] ? a1 : NULL);
     } else {
-        print(t, "Bad command or file name: %s", c);
+        char path[FS_PATH_MAX];
+        if (proc_find(c, t->cwd, path) && !strcasecmp(strrchr(path, '.') ? strrchr(path, '.') : "", ".exe"))
+            start_program(w, path, argc, argv);
+        else
+            print(t, "Bad command or file name: %s", c);
+    }
+}
+
+/* ---- programs using this window as their console ------------------------------ */
+
+static proc_t *my_program(window_t *w)
+{
+    for (int i = 0; i < proc_count(); i++) {
+        proc_t *p = proc_get(i);
+        if (proc_console_is(p, w))
+            return p;
+    }
+    return NULL;
+}
+
+void terminal_write(window_t *w, const char *s, int n)
+{
+    term_t *t = w->data;
+    for (int i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == '\r')
+            continue;
+        if (c == '\n') {
+            if (!t->open_line)
+                new_line(t);
+            t->open_line = false;
+            continue;
+        }
+        if (!t->open_line) {
+            new_line(t);
+            t->open_line = true;
+        }
+        char *l = line(t, t->count - 1);
+        int len = strlen(l);
+        if (c == '\b') {
+            if (len)
+                l[len - 1] = 0;
+        } else if (len < LINE_LEN - 1) {
+            l[len] = c == '\t' ? ' ' : c;
+            l[len + 1] = 0;
+        }
+    }
+    t->scroll = 0;
+    wm_invalidate();
+}
+
+void terminal_program_ended(window_t *w, proc_t *p, int code)
+{
+    term_t *t = w->data;
+    (void)p;
+    if (t->open_line) {
+        t->open_line = false;
+    }
+    t->job = JOB_NONE;
+    t->input[0] = 0;
+    if (t->standalone) {
+        print(t, "");
+        print(t, code < 0 ? "[The program was stopped. Close this window when you are done.]"
+                          : "[The program has finished. Close this window when you are done.]");
+        char title[80];
+        ksnprintf(title, sizeof title, "Finished - %s", w->title);
+        if (strncmp(w->title, "Finished - ", 11))
+            wm_set_title(w, title);
+    } else {
+        print(t, "");
+    }
+    wm_invalidate();
+}
+
+static void start_program(window_t *w, const char *path, int argc, char **argv)
+{
+    term_t *t = w->data;
+    char args[LINE_LEN] = "";
+    for (int i = 1; i < argc; i++) {
+        if (i > 1)
+            strlcat(args, " ", sizeof args);
+        strlcat(args, argv[i], sizeof args);
+    }
+    if (proc_spawn(path, args, w)) {
+        t->job = JOB_PROGRAM;
+        t->open_line = false;
+    } else {
+        char msg[200];
+        print(t, "%s", proc_problem(proc_check(path), fs_basename(path), msg, sizeof msg));
     }
 }
 
@@ -640,6 +748,36 @@ static void key(window_t *w, int k, int mods)
 {
     term_t *t = w->data;
     int len = strlen(t->input);
+    if (t->job == JOB_PROGRAM) {
+        proc_t *p = my_program(w);
+        if (!p) {
+            t->job = JOB_NONE;
+        } else if ((mods & MOD_CTRL) && (k == 'c' || k == 'C')) {
+            terminal_write(w, "^C\n", 3);
+            proc_kill(p);
+            return;
+        } else if (k == KEY_ENTER) {
+            char line_in[sizeof t->input + 1];
+            strlcpy(line_in, t->input, sizeof line_in);
+            terminal_write(w, line_in, strlen(line_in));
+            terminal_write(w, "\n", 1);
+            t->input[0] = 0;
+            proc_console_input(p, line_in);
+            return;
+        } else if (k == KEY_BACKSPACE) {
+            if (len)
+                t->input[len - 1] = 0;
+            return;
+        } else if (k >= 32 && k < 127 && len < (int)sizeof t->input - 1 && !(mods & (MOD_CTRL | MOD_ALT))) {
+            t->input[len] = k;
+            t->input[len + 1] = 0;
+            return;
+        } else if (k != KEY_PGUP && k != KEY_PGDN) {
+            return;
+        }
+    }
+    if (t->standalone && t->job == JOB_NONE)
+        return;                                 /* the program has finished */
     if ((mods & MOD_CTRL) && (k == 'c' || k == 'C')) {
         if (t->job == JOB_PING) {
             print(t, "^C");
@@ -697,12 +835,13 @@ static void destroy(window_t *w)
 {
     icmp_clear_ping_handler(w);
     dns_cancel(w);
+    proc_console_closed(w);
     kfree(w->data);
 }
 
-window_t *terminal_launch(const char *arg)
+static window_t *make_terminal(const char *title)
 {
-    window_t *w = wm_create("Command Prompt", ICON_TERMINAL);
+    window_t *w = wm_create(title, ICON_TERMINAL);
     if (!w)
         return NULL;
     term_t *t = kzalloc(sizeof *t);
@@ -713,6 +852,26 @@ window_t *terminal_launch(const char *arg)
     w->on_tick = tick;
     w->on_destroy = destroy;
     wm_set_client_size(w, 80 * FONT_W + 8, 24 * FONT_H + 8);
+    return w;
+}
+
+window_t *terminal_console(const char *title)
+{
+    window_t *w = make_terminal(title);
+    if (!w)
+        return NULL;
+    term_t *t = w->data;
+    t->standalone = true;
+    t->job = JOB_PROGRAM;
+    return w;
+}
+
+window_t *terminal_launch(const char *arg)
+{
+    window_t *w = make_terminal("Command Prompt");
+    if (!w)
+        return NULL;
+    term_t *t = w->data;
     (void)arg;
     print(t, "RibOS " RIBOS_VERSION " Command Prompt");
     print(t, "Type HELP for a list of commands.");

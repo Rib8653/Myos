@@ -12,6 +12,7 @@ typedef struct {
     int x, y, w, h;
     int hover;
     bool start;                 /* the Start menu's first level */
+    bool xpstart;               /* ... in the XP look (startmenu.c) */
 } popup_t;
 
 static popup_t pop[MAX_LEVELS];
@@ -62,6 +63,8 @@ static int row_h(const popup_t *p, int i)
     return has_icons(p->m) ? 22 : 18;
 }
 
+static void item_rect(const popup_t *p, int i, int *x, int *y, int *w, int *h);
+
 static int text_left(const popup_t *p)
 {
     if (p->start)
@@ -95,6 +98,8 @@ static void layout(popup_t *p, int ax, int ay, int style)
     p->w = text_left(p) + text_w + (key_w ? key_w + 24 : 0) + 26;
     p->w = MAX(p->w, p->start ? 170 : 120);
     p->h = h;
+    if (p->xpstart)
+        startxp_size(m, &p->w, &p->h);
     int x = ax, y = ay;
     if (style == POP_ABOVE || style == POP_START)
         y = ay - p->h;
@@ -114,8 +119,24 @@ static int item_y(const popup_t *p, int i)
     return y;
 }
 
+static void item_rect(const popup_t *p, int i, int *x, int *y, int *w, int *h)
+{
+    if (p->xpstart) {
+        startxp_item_rect(p->m, i, x, y, w, h);
+        *x += p->x;
+        *y += p->y;
+        return;
+    }
+    *x = p->x;
+    *y = item_y(p, i);
+    *w = p->w;
+    *h = row_h(p, i);
+}
+
 static int item_at(const popup_t *p, int x, int y)
 {
+    if (p->xpstart)
+        return ui_hit(x, y, p->x, p->y, p->w, p->h) ? startxp_hit(p->m, x - p->x, y - p->y) : -1;
     if (x < p->x + 3 || x >= p->x + p->w - 3 || y < p->y + 3 || y >= p->y + p->h - 3)
         return -1;
     int iy = p->y + 3;
@@ -145,6 +166,7 @@ static void open_level(int level, const menu_t *m, int ax, int ay, int style)
     p->m = m;
     p->hover = -1;
     p->start = style == POP_START;
+    p->xpstart = p->start && theme.xp;
     layout(p, ax, ay, style);
     npop = level + 1;
     wm_invalidate();
@@ -215,7 +237,9 @@ static void open_sub(int level, int i)
     const menu_item_t *it = &p->m->items[i];
     if (!it->sub || level + 1 >= MAX_LEVELS || (item_flags(it) & MI_DISABLED))
         return;
-    int ax = p->x + p->w - 3, ay = item_y(p, i) - 3;
+    int rx, ry, rw, rh;
+    item_rect(p, i, &rx, &ry, &rw, &rh);
+    int ax = rx + rw - 3, ay = ry - 3;
     open_level(level + 1, it->sub, ax, ay, POP_BELOW);
     popup_t *s = &pop[level + 1];
     if (ax + s->w > scr_w) {                     /* no room: open to the left */
@@ -305,7 +329,7 @@ bool menu_press(void)
     menu_close();
     /* a click on the Start button closes the Start menu rather than opening
      * it again */
-    if (was_start && ptr_x < 64 && ptr_y >= scr_h - TASKBAR_H)
+    if (was_start && ptr_x < (theme.xp ? 102 : 60) && ptr_y >= scr_h - TASKBAR_H)
         return true;
     return false;
 }
@@ -438,8 +462,18 @@ static void draw_popup(int level)
 {
     popup_t *p = &pop[level];
     gfx_reset_view();
+    if (p->xpstart) {
+        startxp_draw(p->m, p->x, p->y, p->hover);
+        return;
+    }
     gfx_fill(p->x, p->y, p->w, p->h, theme.menu);
-    ui_window_frame(p->x, p->y, p->w, p->h);
+    if (theme.xp) {
+        gfx_rect(p->x, p->y, p->w, p->h, 0xACA899);
+        gfx_vline(p->x + p->w, p->y + 3, p->h - 2, 0xB0B0B0);
+        gfx_hline(p->x + 3, p->y + p->h, p->w - 2, 0xB0B0B0);
+    } else {
+        ui_window_frame(p->x, p->y, p->w, p->h);
+    }
     if (p->start)
         draw_banner(p);
     int left = p->start ? p->x + BANNER_W : p->x + 3;
@@ -449,7 +483,10 @@ static void draw_popup(int level)
         const menu_item_t *it = &p->m->items[i];
         int y = item_y(p, i), h = row_h(p, i);
         if (is_sep(it)) {
-            ui_etched_hline(left + 1, y + SEP_H / 2 - 1, right - left - 2);
+            if (theme.xp)
+                gfx_hline(left + 2, y + SEP_H / 2 - 1, right - left - 4, 0xACA899);
+            else
+                ui_etched_hline(left + 1, y + SEP_H / 2 - 1, right - left - 2);
             continue;
         }
         int flags = item_flags(it);

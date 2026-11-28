@@ -7,7 +7,9 @@
  * interface, configure its interrupt IN endpoint and keep one transfer queued
  * on it. Keyboards use the simple "boot protocol"; for pointers we read the
  * HID report descriptor to find the buttons and X/Y fields (absolute for
- * tablets, relative for mice). Hubs and other classes are left alone. */
+ * tablets, relative for mice). USB storage (CD drives and disks that speak
+ * SCSI over the bulk-only transport) becomes a block device. Hubs and other
+ * classes are left alone. */
 #include "virt.h"
 
 /* ---- registers ------------------------------------------------------------ */
@@ -60,7 +62,7 @@ typedef struct {
 } ring_t;
 
 /* ---- devices ---------------------------------------------------------------- */
-enum { KIND_NONE, KIND_KEYBOARD, KIND_POINTER };
+enum { KIND_NONE, KIND_KEYBOARD, KIND_POINTER, KIND_STORAGE };
 
 typedef struct {
     int offset, size;               /* in bits, after the report ID byte */
@@ -83,6 +85,12 @@ typedef struct {
     /* pointer */
     int report_id;                  /* 0: reports have no ID byte */
     field_t buttons[3], x, y;
+    /* storage */
+    ring_t bin, bout;
+    int dci_in, dci_out;
+    uint8_t *bounce, *cbw, *csw;
+    uint32_t tag, blocks, block_size;
+    blockdev_t blk;
 } usb_dev_t;
 
 #define MAX_USB 8
@@ -404,6 +412,157 @@ static void handle_transfer(const trb_t *e)
     }
 }
 
+/* ---- storage: SCSI commands over the bulk-only transport --------------------------------- */
+
+#define BOUNCE 65536
+
+static bool bulk(usb_dev_t *d, bool in, void *buf, uint32_t len)
+{
+    ring_t *r = in ? &d->bin : &d->bout;
+    trb_t *t = ring_push(r, (uintptr_t)buf, len, (TRB_NORMAL << 10) | (1 << 5) | (in ? 1 << 2 : 0));
+    doorbell(d->slot, in ? d->dci_in : d->dci_out);
+    trb_t ev;
+    if (!wait_event(t, &ev, 5000))
+        return false;
+    int cc = completion(&ev);
+    dmb();
+    return cc == CC_SUCCESS || cc == CC_SHORT;
+}
+
+/* one SCSI command; data goes through the bounce buffer */
+static bool scsi(usb_dev_t *d, const uint8_t *cb, int cblen, bool in, uint32_t len)
+{
+    uint8_t *w = d->cbw;
+    memset(w, 0, 31);
+    uint32_t sig = 0x43425355, tag = ++d->tag;
+    memcpy(w, &sig, 4);
+    memcpy(w + 4, &tag, 4);
+    memcpy(w + 8, &len, 4);
+    w[12] = in ? 0x80 : 0;
+    w[14] = cblen;
+    memcpy(w + 15, cb, cblen);
+    if (!bulk(d, false, w, 31))
+        return false;
+    if (len && !bulk(d, in, d->bounce, len))
+        return false;
+    if (!bulk(d, true, d->csw, 13))
+        return false;
+    uint32_t csig;
+    memcpy(&csig, d->csw, 4);
+    return csig == 0x53425355 && d->csw[12] == 0;
+}
+
+static bool storage_read(blockdev_t *b, uint32_t lba, uint32_t count, void *buf)
+{
+    usb_dev_t *d = b->priv;
+    uint32_t per = d->block_size / 512;         /* 512-byte sectors per block */
+    uint8_t *out = buf;
+    while (count) {
+        uint32_t block = lba / per, skip = lba % per;
+        uint32_t want = MIN(count, BOUNCE / 512 - skip);
+        uint32_t nblocks = (skip + want + per - 1) / per;
+        nblocks = MIN(nblocks, BOUNCE / d->block_size);
+        want = MIN(want, nblocks * per - skip);
+        uint8_t cb[10] = { 0x28, 0, block >> 24, block >> 16, block >> 8, block, 0, nblocks >> 8, nblocks, 0 };
+        if (!scsi(d, cb, 10, true, nblocks * d->block_size))
+            return false;
+        memcpy(out, d->bounce + skip * 512, want * 512);
+        out += want * 512;
+        lba += want;
+        count -= want;
+    }
+    return true;
+}
+
+static bool storage_write(blockdev_t *b, uint32_t lba, uint32_t count, const void *buf)
+{
+    usb_dev_t *d = b->priv;
+    if (b->readonly || d->block_size != 512)
+        return false;
+    const uint8_t *in = buf;
+    while (count) {
+        uint32_t n = MIN(count, BOUNCE / 512);
+        memcpy(d->bounce, in, n * 512);
+        uint8_t cb[10] = { 0x2A, 0, lba >> 24, lba >> 16, lba >> 8, lba, 0, n >> 8, n, 0 };
+        if (!scsi(d, cb, 10, false, n * 512))
+            return false;
+        in += n * 512;
+        lba += n;
+        count -= n;
+    }
+    return true;
+}
+
+static void ep_context(usb_dev_t *d, int dci, int type, int mps, ring_t *r)
+{
+    uint32_t *epc = in_ctx(d, dci + 1);
+    epc[0] = 0;
+    epc[1] = (3 << 1) | (type << 3) | ((uint32_t)mps << 16);
+    epc[2] = (uint32_t)(uintptr_t)r->trbs | 1;
+    epc[3] = (uint32_t)((uintptr_t)r->trbs >> 32);
+    epc[4] = 1024;
+}
+
+static void setup_storage(usb_dev_t *d, int config, int ep_in, int ep_out, int mps)
+{
+    trb_t ev;
+    if (!control(d, 0x00, 9, config, 0, NULL, 0))           /* SET_CONFIGURATION */
+        return;
+    d->dci_in = ep_in * 2 + 1;
+    d->dci_out = ep_out * 2;
+    ring_init(&d->bin, 32);
+    ring_init(&d->bout, 32);
+    memset(d->in_ctx, 0, hc.ctx_size * 33);
+    int maxdci = MAX(d->dci_in, d->dci_out);
+    in_ctx(d, 0)[1] = 1 | (1u << d->dci_in) | (1u << d->dci_out);
+    in_ctx(d, 1)[0] = (d->speed << 20) | ((uint32_t)maxdci << 27);
+    in_ctx(d, 1)[1] = d->port << 16;
+    ep_context(d, d->dci_out, 2, mps, &d->bout);            /* bulk OUT */
+    ep_context(d, d->dci_in, 6, mps, &d->bin);              /* bulk IN */
+    if (!command((uintptr_t)d->in_ctx, (TRB_CONFIGURE_EP << 10) | (d->slot << 24), &ev))
+        return;
+    d->bounce = kmalloc_aligned(BOUNCE, BOUNCE);
+    d->cbw = kmalloc_aligned(64, 64);
+    d->csw = kmalloc_aligned(64, 64);
+    d->kind = KIND_STORAGE;
+
+    uint8_t inquiry[6] = { 0x12, 0, 0, 0, 36, 0 };
+    if (!scsi(d, inquiry, 6, true, 36))
+        return;
+    int type = d->bounce[0] & 0x1F;
+    char vendor[9], product[17];
+    memcpy(vendor, d->bounce + 8, 8);
+    vendor[8] = 0;
+    memcpy(product, d->bounce + 16, 16);
+    product[16] = 0;
+    for (int i = 15; i >= 0 && product[i] == ' '; i--)
+        product[i] = 0;
+    uint8_t ready[6] = { 0 };
+    for (int i = 0; i < 20 && !scsi(d, ready, 6, false, 0); i++) {     /* TEST UNIT READY */
+        uint8_t sense[6] = { 0x03, 0, 0, 0, 18, 0 };
+        scsi(d, sense, 6, true, 18);
+        timer_sleep(50);
+    }
+    uint8_t cap[10] = { 0x25 };
+    if (!scsi(d, cap, 10, true, 8))
+        return;
+    uint8_t *c = d->bounce;
+    d->blocks = ((uint32_t)c[0] << 24 | c[1] << 16 | c[2] << 8 | c[3]) + 1;
+    d->block_size = (uint32_t)c[4] << 24 | c[5] << 16 | c[6] << 8 | c[7];
+    if (d->block_size != 512 && d->block_size != 2048)
+        return;
+    ksnprintf(d->blk.name, sizeof d->blk.name, "USB %s (%s)", type == 5 ? "CD-ROM" : "disk", product);
+    strlcpy(d->name, type == 5 ? "USB CD-ROM" : "USB disk", sizeof d->name);
+    d->blk.sectors = d->blocks * (d->block_size / 512);
+    d->blk.readonly = type == 5;
+    d->blk.read = storage_read;
+    d->blk.write = storage_write;
+    d->blk.priv = d;
+    block_register(&d->blk);
+    kprintf("usb: %s on port %d, %u blocks of %u bytes\n", d->blk.name, d->port, (unsigned)d->blocks,
+            (unsigned)d->block_size);
+}
+
 /* ---- enumeration ---------------------------------------------------------------------- */
 
 static int interval_for(usb_dev_t *d, int binterval)
@@ -483,8 +642,27 @@ static void setup_device(int port, int speed)
             binterval = x[6];
         }
     }
-    if (iface < 0 || !ep)
-        return;                                             /* not a keyboard or pointer */
+    if (iface < 0 || !ep) {
+        /* not a keyboard or pointer: USB storage? */
+        int ms = -1, ep_in = 0, ep_out = 0, bmps = 0;
+        for (int i = 0; i + 2 <= total && desc[i] >= 2; i += desc[i]) {
+            uint8_t *x = desc + i;
+            if (x[1] == 4) {
+                if (ms >= 0 && ep_in && ep_out)
+                    break;
+                ms = (x[5] == 8 && x[6] == 6 && x[7] == 0x50) ? x[2] : -1;
+            } else if (x[1] == 5 && ms >= 0 && (x[3] & 3) == 2) {
+                if (x[2] & 0x80)
+                    ep_in = x[2] & 0x0F;
+                else
+                    ep_out = x[2] & 0x0F;
+                bmps = (x[4] | x[5] << 8) & 0x7FF;
+            }
+        }
+        if (ms >= 0 && ep_in && ep_out)
+            setup_storage(d, desc[5], ep_in, ep_out, bmps);
+        return;
+    }
     if (!control(d, 0x00, 9, desc[5], 0, NULL, 0))          /* SET_CONFIGURATION */
         return;
 
@@ -637,7 +815,7 @@ int xhci_init(void)
 
     hc.desc[0] = 0;
     for (int i = 0; i < hc.ndevs; i++) {
-        if (hc.devs[i].kind == KIND_NONE)
+        if (hc.devs[i].kind == KIND_NONE || hc.devs[i].kind == KIND_STORAGE)
             continue;
         if (hc.desc[0])
             strlcpy(hc.desc + strlen(hc.desc), ", ", sizeof hc.desc - strlen(hc.desc));

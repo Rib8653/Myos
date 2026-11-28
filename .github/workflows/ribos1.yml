@@ -49,6 +49,10 @@ jobs:
         if: matrix.arch == 'arm64'
         run: make test-iso
 
+      - name: Install test (Setup onto a blank disk, then start from it)
+        if: matrix.arch == 'arm64'
+        run: make test-install
+
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v4
@@ -61,4 +65,5 @@ jobs:
             ribos1/build/${{ matrix.arch }}/kernel.elf
             ribos1/build/${{ matrix.arch }}/test/
             ribos1/build/${{ matrix.arch }}/test-iso/
+            ribos1/build/${{ matrix.arch }}/test-install/*/*.png
           if-no-files-found: ignore

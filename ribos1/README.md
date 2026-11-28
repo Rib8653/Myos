@@ -1,19 +1,24 @@
-# RibOS 95: an operating system written from scratch
+# RibOS XP: an operating system written from scratch
 
 RibOS is a small graphical operating system with its **own kernel, drivers,
 network stack, file system and windowing system**. Nothing comes from Linux
 or any other OS. It follows the path the early versions of Windows took:
 version 1.0 had tiled windows and an "Executive"; version 3.1 had
-overlapping windows and Program Manager; **RibOS 95** has a taskbar and a
-Start menu, Explorer, long file names, folders and a Trash, property sheets
-for its settings, wallpapers and screen savers.
+overlapping windows and Program Manager; RibOS 95 added the taskbar, the
+Start menu, Explorer and folders. **RibOS XP** has a new look (with the 95
+look kept as "Classic"), a log-on screen with user accounts, **a graphical
+Setup that installs RibOS on the hard disk**, and **a program loader**:
+programs compiled for RibOS run from the disk in user mode, side by side
+(see [programs/README.md](programs/README.md)).
 
 It runs on **arm64**, including as a bootable ISO for **UTM on Apple silicon
 Macs**, and on **32-bit x86 PCs**.
 
-![RibOS 95: the desktop, the taskbar and the Start menu](docs/desktop.png)
+![RibOS XP: the Start menu](docs/desktop.png)
 
-![The Command Prompt, opened from Start > Run, pinging the gateway](docs/programs.png)
+![Setup, installing RibOS from the CD](docs/setup.png)
+
+![Programs loaded from disk, and Task Manager](docs/programs.png)
 
 This lives next to the Debian-based RibOS distribution in this repository
 but shares no code with it.
@@ -53,6 +58,21 @@ but shares no code with it.
   Command Prompt (with folders: DIR, CD, MD, RD), Network, System
   Information, a Welcome screen, and three games: Patience (Klondike rules),
   Mines and Reversi.
+
+## Installing on a UTM virtual machine
+
+When RibOS starts from its CD it opens Setup. Choose **Try RibOS** to use it
+from the CD, or **Install RibOS** to put it on the VM's hard disk:
+
+1. Give the VM a disk first (Settings > Drives > New Drive, VirtIO, 1 GB is
+   plenty).
+2. In Setup, accept the license, choose the disk, then type your name (and
+   a password, if you want one) and pick your time zone.
+3. Setup partitions the disk: a small EFI boot partition and a RibOS
+   partition for your files. It then copies RibOS onto it.
+4. Eject the CD (the CD/DVD button in UTM's toolbar) and click Restart. The
+   VM now starts RibOS from its disk, shows the log-on screen, and keeps
+   your files between sessions.
 
 ## The arm64 ISO (UTM on a Mac)
 

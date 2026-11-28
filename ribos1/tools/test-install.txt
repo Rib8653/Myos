@@ -1,0 +1,29 @@
+# Setup from the CD: install on a blank disk with the keyboard, then restart
+desktop
+wait 2
+shot 30-welcome
+key ret
+wait 1
+key a
+key ret
+wait 1
+shot 31-disk
+key ret
+wait 1
+keys Rib
+key tab
+keys pass
+wait 1
+shot 32-user
+key ret
+wait 1
+key ret
+wait 1
+shot 33-ready
+key ret
+wait 3
+shot 34-installing
+wait 15
+shot 35-done
+key ret
+wait 3

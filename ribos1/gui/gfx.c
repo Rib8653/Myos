@@ -441,6 +441,54 @@ void gfx_text_up(int x, int y, const char *s, bool bold, int scale, uint32_t fg)
     }
 }
 
+/* the large fonts of font_big.c */
+int gfx_text_font(const big_font_t *f, int x, int y, const char *s, uint32_t fg)
+{
+    int start = x;
+    for (; *s; s++) {
+        unsigned char ch = *s;
+        if (ch < 32 || ch > 126)
+            ch = '?';
+        const big_glyph_t *g = &f->glyphs[ch - 32];
+        for (int row = 0; row < 32; row++) {
+            uint32_t bits = g->rows[row];
+            for (int col = 0; bits; col++, bits <<= 1)
+                if (bits & 0x80000000u)
+                    gfx_pixel(x + g->xoff + col, y + row, fg);
+        }
+        x += g->adv;
+    }
+    return x - start;
+}
+
+int gfx_font_width(const big_font_t *f, const char *s)
+{
+    int w = 0;
+    for (; *s; s++) {
+        unsigned char ch = *s;
+        w += f->glyphs[(ch < 32 || ch > 126 ? '?' : ch) - 32].adv;
+    }
+    return w;
+}
+
+void gfx_gradient(int x, int y, int w, int h, uint32_t top, uint32_t bottom)
+{
+    for (int j = 0; j < h; j++)
+        gfx_fill(x, y + j, w, 1, h > 1 ? color_mix(top, bottom, j * 256 / (h - 1)) : top);
+}
+
+void gfx_grayscale(int x, int y, int w, int h)
+{
+    int x0 = MAX(x + vx, clip_x0), y0 = MAX(y + vy, clip_y0);
+    int x1 = MIN(x + vx + w, clip_x1), y1 = MIN(y + vy + h, clip_y1);
+    for (int row = y0; row < y1; row++)
+        for (int col = x0; col < x1; col++) {
+            uint32_t c = tgt[row * tw + col];
+            uint32_t l = (((c >> 16) & 0xFF) * 77 + ((c >> 8) & 0xFF) * 150 + (c & 0xFF) * 29) >> 8;
+            tgt[row * tw + col] = l << 16 | l << 8 | l;
+        }
+}
+
 /* text drawn scale times larger */
 int gfx_text_big(int x, int y, const char *s, bool bold, int scale, uint32_t fg)
 {

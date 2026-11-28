@@ -10,10 +10,11 @@
 #include "apps.h"
 #include "net.h"
 #include "fs.h"
+#include "proc.h"
 
 #define MAX_WINDOWS 32
-#define BTN_W 16
-#define BTN_H 14
+#define BTN_W (theme.xp ? 21 : 16)
+#define BTN_H (theme.xp ? 21 : 14)
 
 static window_t *wins[MAX_WINDOWS];
 static int nwins;
@@ -24,6 +25,7 @@ static bool dirty = true;
 static int cascade_next;
 
 int ptr_x, ptr_y, ptr_buttons;
+uint32_t idle_ms;                   /* time spent waiting for something to do */
 static uint32_t last_click_time, last_input;
 static int last_click_x, last_click_y;
 static bool last_double;
@@ -96,14 +98,14 @@ static bool dialog_style(window_t *w) { return w->no_minimize && w->no_maximize;
 /* x of each title-bar button, or -1000 if it has none */
 static void title_buttons(window_t *w, int *min_x, int *max_x, int *close_x)
 {
-    int f = frame_of(w), right = w->x + w->w - f - 2;
+    int f = frame_of(w), right = w->x + w->w - f - (theme.xp ? 3 : 2);
     *close_x = right - BTN_W;
     if (dialog_style(w)) {
         *min_x = *max_x = -1000;
         return;
     }
     *max_x = *close_x - 2 - BTN_W;
-    *min_x = *max_x - BTN_W;
+    *min_x = *max_x - BTN_W - (theme.xp ? 2 : 0);
 }
 
 enum { HT_NONE, HT_CLIENT, HT_TITLE, HT_MENU, HT_SYSBOX, HT_MIN, HT_MAX, HT_CLOSE, HT_BORDER };
@@ -137,7 +139,8 @@ static int hit_test(window_t *w, int x, int y, int *edges)
     if (y < ty + TITLE_H) {
         int min_x, max_x, close_x;
         title_buttons(w, &min_x, &max_x, &close_x);
-        bool on_btn_row = y >= ty + 2 && y < ty + 2 + BTN_H;
+        int by = ty + (TITLE_H - BTN_H) / 2;
+        bool on_btn_row = y >= by && y < by + BTN_H;
         if (x < w->x + f + 18)
             return HT_SYSBOX;
         if (on_btn_row && x >= close_x && x < close_x + BTN_W) return HT_CLOSE;
@@ -467,17 +470,65 @@ static void glyph(int x, int y, int kind, uint32_t c)  /* inside a 16x14 button 
     }
 }
 
-static void title_button(window_t *w, int x, int y, int kind, bool enabled)
+/* the XP title-bar buttons: 21x21, rounded, white glyphs */
+static void xp_glyph(int x, int y, int kind, uint32_t c, uint32_t bg)
 {
-    bool down = held.w == w && held.ht == (kind % 100) && held.inside;
+    switch (kind) {
+    case HT_MIN:
+        gfx_fill(x + 5, y + 13, 7, 3, c);
+        break;
+    case HT_MAX:
+        gfx_rect(x + 5, y + 5, 11, 11, c);
+        gfx_fill(x + 5, y + 5, 11, 3, c);
+        break;
+    case HT_MAX + 100:
+        gfx_rect(x + 8, y + 4, 8, 8, c);
+        gfx_fill(x + 8, y + 4, 8, 2, c);
+        gfx_fill(x + 5, y + 8, 8, 8, bg);
+        gfx_rect(x + 5, y + 8, 8, 8, c);
+        gfx_fill(x + 5, y + 8, 8, 2, c);
+        break;
+    case HT_CLOSE:
+        for (int i = 0; i < 9; i++) {
+            gfx_fill(x + 5 + i, y + 5 + i, 3, 2, c);
+            gfx_fill(x + 13 - i, y + 5 + i, 3, 2, c);
+        }
+        break;
+    }
+}
+
+void wm_paint_button(int x, int y, int kind, bool down, bool enabled, bool active)
+{
+    int bw = BTN_W, bh = BTN_H;
+    if (theme.xp) {
+        bool red = kind == HT_CLOSE;
+        uint32_t top = red ? 0xE88A6C : 0x4D8DF8, bottom = red ? 0xC4361A : 0x1F57D6;
+        if (theme.title_active_text == COL_BLACK && !red)                /* silver */
+            top = 0xFFFFFF, bottom = 0xC8C9D6;
+        if (down) {
+            uint32_t t = top;
+            top = color_mix(bottom, COL_BLACK, 30);
+            bottom = t;
+        }
+        if (!active) {
+            top = color_mix(top, theme.cap_in_top, 140);
+            bottom = color_mix(bottom, theme.cap_in_bottom, 140);
+        }
+        gfx_gradient(x + 1, y + 1, bw - 2, bh - 2, top, bottom);
+        ui_round_outline(x, y, bw, bh, active ? COL_WHITE : color_mix(COL_WHITE, theme.cap_in_top, 100));
+        uint32_t gc = theme.title_active_text == COL_BLACK && !red ? 0x4D4D69 : COL_WHITE;
+        if (!enabled)
+            gc = color_mix(gc, bottom, 150);
+        xp_glyph(x, y, kind, gc, color_mix(top, bottom, 128));
+        return;
+    }
     if (down) {
-        gfx_fill(x, y, BTN_W, BTN_H, theme.face);
-        ui_bevel(x, y, BTN_W, BTN_H, false);
-        gfx_rect(x, y, BTN_W, BTN_H, theme.dark);
-        gfx_rect(x + 1, y + 1, BTN_W - 2, BTN_H - 2, theme.shadow);
+        gfx_fill(x, y, bw, bh, theme.face);
+        gfx_rect(x, y, bw, bh, theme.dark);
+        gfx_rect(x + 1, y + 1, bw - 2, bh - 2, theme.shadow);
     } else {
-        gfx_fill(x, y, BTN_W, BTN_H, theme.face);
-        ui_bevel(x, y, BTN_W, BTN_H, true);
+        gfx_fill(x, y, bw, bh, theme.face);
+        ui_bevel(x, y, bw, bh, true);
     }
     int off = down ? 1 : 0;
     if (!enabled) {
@@ -488,6 +539,38 @@ static void title_button(window_t *w, int x, int y, int kind, bool enabled)
     }
 }
 
+static void title_button(window_t *w, int x, int y, int kind, bool enabled)
+{
+    bool down = held.w == w && held.ht == (kind % 100) && held.inside;
+    wm_paint_button(x, y, kind, down, enabled, w == focus);
+}
+
+/* the title bar text, cut short with "..." if it does not fit */
+static void caption_text(int x, int y, int max_w, const char *title, bool active)
+{
+    if (!theme.xp) {
+        gfx_set_view(x, y, MAX(max_w, 0), TITLE_H);
+        gfx_text_ellipsis(0, 1, max_w, title, true, active ? theme.title_active_text : theme.title_inactive_text);
+        gfx_reset_view();
+        return;
+    }
+    char buf[80];
+    strlcpy(buf, title, sizeof buf);
+    int n = strlen(buf);
+    while (n > 0 && gfx_font_width(&font_title, buf) > max_w) {
+        n--;
+        buf[n] = 0;
+        if (n > 3)
+            memcpy(buf + n - 3, "...", 3);
+    }
+    uint32_t fg = active ? theme.title_active_text : theme.title_inactive_text;
+    int ty = y + (TITLE_H - font_title.height) / 2 + 1;
+    if (active)
+        gfx_text_font(&font_title, x + 1, ty + 1, buf, theme.cap_text_shadow);
+    gfx_text_font(&font_title, x, ty, buf, fg);
+}
+
+/* the title bar and frame (and the edges of a dialog box) */
 void wm_draw_caption(int x, int y, int w, int icon, bool active)
 {
     uint32_t a = active ? theme.title_active : theme.title_inactive;
@@ -502,39 +585,108 @@ void wm_draw_caption(int x, int y, int w, int icon, bool active)
         icon_draw_small(icon, x + 1, y + 1);
 }
 
+/* the XP frame: a rounded title bar shading down from a light top edge,
+ * and coloured borders */
+static void xp_frame(int x, int y, int w, int h, int f, bool active)
+{
+    static const int inset[6] = { 5, 3, 2, 1, 1, 0 };
+    int cap = f + TITLE_H;
+    uint32_t top = active ? theme.cap_top : theme.cap_in_top, mid = active ? theme.cap_mid : theme.cap_in_bottom;
+    uint32_t bottom = active ? theme.cap_bottom : theme.cap_in_bottom;
+    uint32_t border = active ? theme.frame : theme.frame_in;
+    uint32_t outer = color_mix(border, COL_BLACK, 70);
+    for (int j = 0; j < cap; j++) {
+        int in = j < 6 ? inset[j] : 0;
+        uint32_t c = j < 3 ? color_mix(top, mid, j * 85) : color_mix(mid, bottom, (j - 3) * 256 / MAX(cap - 4, 1));
+        gfx_hline(x + in, y + j, w - 2 * in, c);
+        if (j >= 1)
+            gfx_pixel(x + in, y + j, j < 4 ? color_mix(top, outer, 128) : outer),
+            gfx_pixel(x + w - 1 - in, y + j, outer);
+    }
+    gfx_hline(x + 5, y, w - 10, color_mix(top, outer, 100));
+    gfx_fill(x, y + cap, f, h - cap, border);
+    gfx_fill(x + w - f, y + cap, f, h - cap, border);
+    gfx_fill(x, y + h - f, w, f, border);
+    gfx_vline(x, y + 4, h - 4, outer);
+    gfx_vline(x + w - 1, y + 4, h - 4, outer);
+    gfx_hline(x, y + h - 1, w, outer);
+    gfx_vline(x + f - 1, y + cap, h - cap - f + 1, color_mix(border, COL_WHITE, 60));
+}
+
+/* a frame with a title and no buttons but close: dialog boxes */
+void wm_paint_window(int x, int y, int w, int h, const char *title, int icon, bool active)
+{
+    int f = THIN_FRAME;
+    if (theme.xp) {
+        gfx_fill(x + f, y + f + TITLE_H, w - 2 * f, h - 2 * f - TITLE_H, theme.face);
+        xp_frame(x, y, w, h, f, active);
+        if (icon != ICON_NONE)
+            icon_draw_small(icon, x + f + 3, y + f + (TITLE_H - 16) / 2);
+    } else {
+        gfx_fill(x, y, w, h, theme.face);
+        ui_window_frame(x, y, w, h);
+        wm_draw_caption(x + f, y + f, w - 2 * f, icon, active);
+    }
+    int bx, by;
+    wm_close_button_xy(x, y, w, &bx, &by);
+    int tx = x + f + (icon != ICON_NONE ? (theme.xp ? 23 : 20) : 4);
+    caption_text(tx, y + f, bx - 4 - tx, title, active);
+    wm_paint_button(bx, by, HT_CLOSE, false, true, active);
+}
+
+void wm_close_button_xy(int x, int y, int w, int *bx, int *by)
+{
+    *bx = x + w - THIN_FRAME - (theme.xp ? 3 : 2) - BTN_W;
+    *by = y + THIN_FRAME + (TITLE_H - BTN_H) / 2;
+}
+
+int wm_button_w(void) { return BTN_W; }
+int wm_button_h(void) { return BTN_H; }
+
 static void draw_window(window_t *w)
 {
     bool active = (w == focus) && !sw.on;
     gfx_reset_view();
     int f = frame_of(w), tx = w->x + f, ty = w->y + f, tw = w->w - 2 * f;
-    gfx_fill(w->x, w->y, w->w, w->h, theme.face);
-    ui_window_frame(w->x, w->y, w->w, w->h);
-    wm_draw_caption(tx, ty, tw, w->icon, active);
+    if (theme.xp) {
+        gfx_fill(w->x + f, w->y + f + TITLE_H, w->w - 2 * f, w->h - 2 * f - TITLE_H, theme.face);
+        xp_frame(w->x, w->y, w->w, w->h, f, active);
+        if (w->icon != ICON_NONE)
+            icon_draw_small(w->icon, tx + 3, ty + (TITLE_H - 16) / 2);
+    } else {
+        gfx_fill(w->x, w->y, w->w, w->h, theme.face);
+        ui_window_frame(w->x, w->y, w->w, w->h);
+        wm_draw_caption(tx, ty, tw, w->icon, active);
+    }
     int min_x, max_x, close_x;
     title_buttons(w, &min_x, &max_x, &close_x);
-    int by = ty + 2;
+    int by = ty + (TITLE_H - BTN_H) / 2;
     title_button(w, close_x, by, HT_CLOSE, true);
     if (max_x > -1000) {
         title_button(w, max_x, by, w->maximized ? HT_MAX + 100 : HT_MAX, !w->no_maximize);
         title_button(w, min_x, by, HT_MIN, !w->no_minimize);
     }
+    int text_x = tx + (theme.xp ? 23 : 20);
     int text_right = (min_x > -1000 ? min_x : close_x) - 4;
-    gfx_set_view(tx + 20, ty, MAX(text_right - tx - 20, 0), TITLE_H);
-    gfx_text_ellipsis(0, 1, text_right - tx - 20, w->title, true,
-                      active ? theme.title_active_text : theme.title_inactive_text);
-    gfx_reset_view();
+    caption_text(text_x, ty, text_right - text_x, w->title, active);
 
     if (w->nmenus) {
         int y = menubar_y(w), open_idx = -1;
         if (menu_bar_window(&open_idx) != w)
             open_idx = -1;
         gfx_set_view(tx, y, tw, MENU_H);
+        if (theme.xp)
+            gfx_fill(0, 0, tw, MENU_H, theme.face);
         for (int i = 0; i < w->nmenus; i++) {
             int iw, ix = menu_bar_title_x(w, i, &iw) - tx;
-            if (i == open_idx)
+            bool open = i == open_idx;
+            int off = open && !theme.xp ? 1 : 0;
+            if (open && theme.xp)
+                gfx_fill(ix, 0, iw, MENU_H, theme.highlight);
+            else if (open)
                 ui_bevel_thin(ix, 0, iw, MENU_H, false);
-            int off = i == open_idx ? 1 : 0;
-            gfx_text(ix + 7 + off, 1 + off, w->menus[i].title, theme.menu_text, COL_NONE);
+            gfx_text(ix + 7 + off, 1 + off, w->menus[i].title,
+                     open && theme.xp ? theme.highlight_text : theme.menu_text, COL_NONE);
         }
         gfx_reset_view();
     }
@@ -570,6 +722,16 @@ static void draw_switcher(void)
 static void draw_all(void)
 {
     gfx_reset_view();
+    if (setup_active()) {
+        setup_draw();
+        dlg_draw();
+        return;
+    }
+    if (logon_active()) {
+        logon_draw();
+        dlg_draw();
+        return;
+    }
     for (int i = 0; i < nwins; i++)
         update_client(wins[i]);
     desktop_fill(0, 0, scr_w, wm_work_h());
@@ -578,6 +740,7 @@ static void draw_all(void)
         if (!wins[i]->minimized)
             draw_window(wins[i]);
     taskbar_draw();
+    balloon_draw();
     if (sw.on)
         draw_switcher();
     menu_draw();
@@ -669,6 +832,16 @@ static void handle_press(int new_buttons)
         dlg_press(dbl);
         return;
     }
+    if (setup_active()) {
+        setup_press();
+        return;
+    }
+    if (logon_active()) {
+        logon_press();
+        return;
+    }
+    if (balloon_press())
+        return;
     if (menu_is_open() && menu_press())
         return;
     if (taskbar_hit(ptr_x, ptr_y)) {
@@ -786,6 +959,10 @@ static void handle_release(int new_buttons)
         dlg_release();
         return;
     }
+    if (setup_active()) {
+        setup_release();
+        return;
+    }
     if (held.w) {
         window_t *w = held.w;
         int ht = held.ht;
@@ -897,6 +1074,14 @@ static void handle_key(int key, int mods)
         dlg_key(key, mods);
         return;
     }
+    if (setup_active()) {
+        setup_key(key, mods);
+        return;
+    }
+    if (logon_active()) {
+        logon_key(key, mods);
+        return;
+    }
     if (drag.mode != DRAG_NONE) {
         if (key == KEY_ESC || key == KEY_ENTER) {
             if (key == KEY_ESC) {
@@ -920,6 +1105,11 @@ static void handle_key(int key, int mods)
         else
             wm_shutdown_dialog();
         dirty = true;
+        return;
+    }
+    if (((mods & (MOD_CTRL | MOD_ALT)) == (MOD_CTRL | MOD_ALT) && key == KEY_DELETE) ||
+        ((mods & (MOD_CTRL | MOD_SHIFT)) == (MOD_CTRL | MOD_SHIFT) && key == KEY_ESC)) {
+        app_run("TASKMGR.EXE", NULL);
         return;
     }
     if (key == KEY_WIN || ((mods & MOD_CTRL) && key == KEY_ESC)) {
@@ -1042,12 +1232,17 @@ void wm_run(void)
                 if (wins[i]->on_tick && !wins[i]->dead)
                     wins[i]->on_tick(wins[i]);
             taskbar_tick();
-            taskbar_hover(now);
+            logon_tick();
+            setup_tick();
+            if (!logon_active() && !setup_active())
+                taskbar_hover(now);
             if (!saver_active() && saver_index > 0 && now - last_input > (uint32_t)saver_minutes * 60000 &&
+                !logon_active() && !setup_active() &&
                 !menu_is_open() && drag.mode == DRAG_NONE)
                 saver_begin(saver_index);
         }
 
+        proc_schedule();
         bury_dead();
         if (focus && !alive(focus))
             focus = NULL;
@@ -1066,10 +1261,13 @@ void wm_run(void)
             gfx_cursor_move(ptr_x, ptr_y);
 
         cli();
-        if (!kbd_pending() && !mouse_pending())
+        if (!kbd_pending() && !mouse_pending() && !proc_busy()) {
+            uint32_t t0 = timer_ms();
             arch_idle();
-        else
+            idle_ms += timer_ms() - t0;
+        } else {
             sti();
+        }
     }
 }
 

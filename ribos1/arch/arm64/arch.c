@@ -55,6 +55,7 @@ void arch_start(uintptr_t dtb)
         ksnprintf(boot_info.loader, sizeof boot_info.loader, "UEFI (%s)",
                   efi_boot.vendor[0] ? efi_boot.vendor : "firmware");
         boot_info.mem_kb = efi_boot.mem_bytes / 1024;
+        boot_info.boot_media = efi_boot.boot_media;
         boot_info.heap_start = ALIGN_UP(efi_boot.heap_start, 4096);
         boot_info.heap_end = efi_boot.heap_end;
     } else {

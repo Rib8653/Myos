@@ -16,6 +16,37 @@ static void edges(int x, int y, int w, int h, uint32_t tl, uint32_t br)
     gfx_vline(x + w - 1, y, h, br);
 }
 
+/* ---- the XP look: rounded outlines and soft gradients ------------------------ */
+
+/* a 1-pixel outline with rounded corners */
+void ui_round_outline(int x, int y, int w, int h, uint32_t c)
+{
+    gfx_hline(x + 2, y, w - 4, c);
+    gfx_hline(x + 2, y + h - 1, w - 4, c);
+    gfx_vline(x, y + 2, h - 4, c);
+    gfx_vline(x + w - 1, y + 2, h - 4, c);
+    gfx_pixel(x + 1, y + 1, c);
+    gfx_pixel(x + w - 2, y + 1, c);
+    gfx_pixel(x + 1, y + h - 2, c);
+    gfx_pixel(x + w - 2, y + h - 2, c);
+}
+
+static void xp_button_face(int x, int y, int w, int h, bool pressed, bool is_default)
+{
+    if (pressed) {
+        gfx_gradient(x + 1, y + 1, w - 2, h - 2, 0xE3E2DA, 0xF0EFEA);
+    } else {
+        int split = h * 3 / 4;
+        gfx_gradient(x + 1, y + 1, w - 2, split, 0xFFFFFF, 0xF2F1EC);
+        gfx_gradient(x + 1, y + 1 + split, w - 2, h - 2 - split, 0xF2F1EC, 0xD6D0C5);
+    }
+    if (is_default) {
+        gfx_rect(x + 1, y + 1, w - 2, h - 2, 0x9DB8EF);
+        gfx_hline(x + 2, y + h - 3, w - 4, 0x6C8FD8);
+    }
+    ui_round_outline(x, y, w, h, theme.border);
+}
+
 /* raised: a button; sunken: an edit field or list */
 void ui_bevel(int x, int y, int w, int h, bool raised)
 {
@@ -63,6 +94,10 @@ void ui_focus_rect(int x, int y, int w, int h)
 
 static void button_face(int x, int y, int w, int h, bool pressed, bool is_default)
 {
+    if (theme.xp) {
+        xp_button_face(x, y, w, h, pressed, is_default);
+        return;
+    }
     gfx_fill(x, y, w, h, theme.face);
     if (is_default) {
         gfx_rect(x, y, w, h, theme.dark);
@@ -85,6 +120,12 @@ void ui_button(int x, int y, int w, int h, const char *label, bool pressed, bool
 
 void ui_button_disabled(int x, int y, int w, int h, const char *label)
 {
+    if (theme.xp) {
+        gfx_fill(x + 1, y + 1, w - 2, h - 2, 0xF5F4EA);
+        ui_round_outline(x, y, w, h, 0xC9C7BA);
+        gfx_text_center(x, y + (h - FONT_H) / 2, w, label, 0xACA899, COL_NONE);
+        return;
+    }
     button_face(x, y, w, h, false, false);
     gfx_text_center(x + 1, y + (h - FONT_H) / 2 + 1, w, label, theme.hilight, COL_NONE);
     gfx_text_center(x, y + (h - FONT_H) / 2, w, label, theme.shadow, COL_NONE);
@@ -93,6 +134,15 @@ void ui_button_disabled(int x, int y, int w, int h, const char *label)
 /* a toolbar button with a 16x16 icon */
 void ui_tool_button(int x, int y, int w, int h, int icon, bool pressed, bool down)
 {
+    if (theme.xp) {                             /* flat until pressed or chosen */
+        if (pressed || down) {
+            gfx_fill(x + 1, y + 1, w - 2, h - 2, pressed ? 0xE3E2DA : 0xF1EFE2);
+            ui_round_outline(x, y, w, h, 0xACA899);
+        }
+        int off = pressed ? 1 : 0;
+        icon_draw_small(icon, x + (w - 16) / 2 + off, y + (h - 16) / 2 + off);
+        return;
+    }
     if (down && !pressed) {
         gfx_dither(x, y, w, h, theme.face, theme.hilight);
         ui_bevel(x, y, w, h, false);
@@ -117,8 +167,19 @@ static void arrow(int cx, int cy, int dir, uint32_t c)     /* 0 up 1 down 2 left
 
 void ui_arrow(int cx, int cy, int dir, uint32_t c) { arrow(cx, cy, dir, c); }
 
+static void xp_scroll_face(int x, int y, int w, int h)
+{
+    gfx_gradient(x + 1, y + 1, w - 2, h - 2, 0xE1EAFE, 0xBED2FC);
+    ui_round_outline(x, y, w, h, 0xB7CAF5);
+}
+
 static void arrow_button(int x, int y, int dir, bool pressed)
 {
+    if (theme.xp) {
+        xp_scroll_face(x, y, SCROLLBAR_W, SCROLLBAR_W);
+        arrow(x + SCROLLBAR_W / 2 - 1, y + SCROLLBAR_W / 2 - 1, dir, 0x4D6185);
+        return;
+    }
     button_face(x, y, SCROLLBAR_W, SCROLLBAR_W, pressed, false);
     int off = pressed ? 1 : 0;
     arrow(x + SCROLLBAR_W / 2 - 1 + off, y + SCROLLBAR_W / 2 - 1 + off, dir, theme.button_text);
@@ -134,19 +195,31 @@ static void thumb_geometry(int start, int len, int total, int visible, int pos, 
 
 void ui_scrollbar(int x, int y, int h, int total, int visible, int pos)
 {
-    gfx_dither(x, y, SCROLLBAR_W, h, theme.face, theme.hilight);
+    if (theme.xp)
+        gfx_fill(x, y, SCROLLBAR_W, h, 0xF4F3EE);
+    else
+        gfx_dither(x, y, SCROLLBAR_W, h, theme.face, theme.hilight);
     arrow_button(x, y, 0, false);
     arrow_button(x, y + h - SCROLLBAR_W, 1, false);
     if (total > visible && h > 2 * SCROLLBAR_W + 8) {
         int ty, th;
         thumb_geometry(y, h, total, visible, pos, &ty, &th);
-        button_face(x, ty, SCROLLBAR_W, th, false, false);
+        if (theme.xp) {
+            xp_scroll_face(x, ty, SCROLLBAR_W, th);
+            for (int i = -1; i <= 1 && th > 14; i++)
+                gfx_hline(x + 5, ty + th / 2 + i * 2, SCROLLBAR_W - 10, 0x8CA6DA);
+        } else {
+            button_face(x, ty, SCROLLBAR_W, th, false, false);
+        }
     }
 }
 
 void ui_hscrollbar(int x, int y, int w, int total, int visible, int pos)
 {
-    gfx_dither(x, y, w, SCROLLBAR_W, theme.face, theme.hilight);
+    if (theme.xp)
+        gfx_fill(x, y, w, SCROLLBAR_W, 0xF4F3EE);
+    else
+        gfx_dither(x, y, w, SCROLLBAR_W, theme.face, theme.hilight);
     arrow_button(x, y, 2, false);
     arrow_button(x + w - SCROLLBAR_W, y, 3, false);
     if (total > visible && w > 2 * SCROLLBAR_W + 8) {
@@ -203,22 +276,41 @@ int ui_scrollbar_drag(int d, int len, int total, int visible)
 void ui_sunken(int x, int y, int w, int h, uint32_t fill)
 {
     gfx_fill(x, y, w, h, fill);
-    ui_bevel(x, y, w, h, false);
+    if (theme.xp)
+        gfx_rect(x, y, w, h, theme.field_border);
+    else
+        ui_bevel(x, y, w, h, false);
 }
 
 void ui_checkbox(int x, int y, const char *label, bool checked)
 {
-    ui_sunken(x, y + 2, 13, 13, theme.window);
+    if (theme.xp) {
+        gfx_gradient(x + 1, y + 3, 11, 11, 0xDCDCD7, 0xFFFFFF);
+        gfx_rect(x, y + 2, 13, 13, 0x1C5180);
+    } else {
+        ui_sunken(x, y + 2, 13, 13, theme.window);
+    }
     if (checked)
         for (int i = 0; i < 7; i++) {
             int cy = y + 2 + (i < 3 ? 6 + i : 10 - (i - 2));
-            gfx_vline(x + 3 + i, cy - 1, 3, theme.window_text);
+            gfx_vline(x + 3 + i, cy - 1, 3, theme.xp ? 0x21A121 : theme.window_text);
         }
     gfx_text(x + 19, y, label, theme.button_text, COL_NONE);
 }
 
 void ui_radio(int x, int y, const char *label, bool checked)
 {
+    if (theme.xp) {
+        gfx_fill_circle(x + 6, y + 9, 6, 0xF0F0EA);
+        gfx_fill_circle(x + 6, y + 9, 4, COL_WHITE);
+        gfx_circle(x + 6, y + 9, 6, 0x1C5180);
+        if (checked) {
+            gfx_fill_circle(x + 6, y + 9, 3, 0x21A121);
+            gfx_pixel(x + 5, y + 8, 0x86E086);
+        }
+        gfx_text(x + 19, y, label, theme.button_text, COL_NONE);
+        return;
+    }
     /* a 12x12 circle: dark top-left arc, light bottom-right arc */
     static const char *const ring[12] = {
         "    SSSS    ", "  SSDDDDSS  ", " SDD    DDH ", " SD      LH ", "SD        LH", "SD        LH",
@@ -246,6 +338,16 @@ void ui_radio(int x, int y, const char *label, bool checked)
 
 void ui_groupbox(int x, int y, int w, int h, const char *label)
 {
+    if (theme.xp) {
+        ui_round_outline(x, y + 8, w, h - 8, 0xD0D0BF);
+        if (label && *label) {
+            int lw = gfx_text_width(label);
+            uint32_t bg = gfx_get_pixel(x + 4, y + 2);
+            gfx_fill(x + 6, y, lw + 6, FONT_H, bg);
+            gfx_text(x + 9, y, label, 0x0046D5, COL_NONE);
+        }
+        return;
+    }
     gfx_rect(x, y + 8, w - 1, h - 9, theme.shadow);
     gfx_rect(x + 1, y + 9, w - 1, h - 9, theme.hilight);
     if (label && *label) {
@@ -299,8 +401,39 @@ void ui_edit(int x, int y, int w, const char *text, int caret)
  * forward and joins the page below it */
 static int tab_w(const char *label) { return gfx_text_width(label) + 16; }
 
+static void xp_tabs(int x, int y, int w, int h, const char *const *labels, int n, int sel)
+{
+    int page_y = y + 20;
+    gfx_fill(x, page_y, w, h - 20, 0xFCFCFE);
+    gfx_rect(x, page_y, w, h - 20, 0x919B9C);
+    int tx = x;
+    for (int i = 0; i < n; i++) {
+        int tw = gfx_text_width(labels[i]) + 16;
+        bool on = i == sel;
+        int bx = on ? tx - 2 : tx, by = on ? y : y + 2, bw = on ? tw + 4 : tw, bh = on ? 21 : 18;
+        gfx_gradient(bx + 1, by + 1, bw - 2, bh - 1, COL_WHITE, on ? 0xFCFCFE : 0xECEBE6);
+        gfx_hline(bx + 2, by, bw - 4, 0x919B9C);
+        gfx_vline(bx, by + 2, bh - 2, 0x919B9C);
+        gfx_vline(bx + bw - 1, by + 2, bh - 2, 0x919B9C);
+        gfx_pixel(bx + 1, by + 1, 0x919B9C);
+        gfx_pixel(bx + bw - 2, by + 1, 0x919B9C);
+        if (on) {
+            gfx_hline(bx + 2, by, bw - 4, 0xE68B2C);
+            gfx_hline(bx + 1, by + 1, bw - 2, 0xFFC83C);
+            gfx_hline(bx + 1, by + 2, bw - 2, 0xFFDA74);
+            gfx_hline(bx + 1, page_y, bw - 2, 0xFCFCFE);
+        }
+        gfx_text(tx + 8, by + 2, labels[i], theme.button_text, COL_NONE);
+        tx += tw;
+    }
+}
+
 void ui_tabs(int x, int y, int w, int h, const char *const *labels, int n, int sel)
 {
+    if (theme.xp) {
+        xp_tabs(x, y, w, h, labels, n, sel);
+        return;
+    }
     int page_y = y + 20;
     gfx_fill(x, page_y, w, h - 20, theme.face);
     edges(x, page_y, w, h - 20, theme.hilight, theme.dark);

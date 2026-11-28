@@ -10,6 +10,11 @@ bool wm_is_double(void);                       /* the last press was a double-cl
 void wm_drag_window(window_t *w);              /* start moving a window with the mouse */
 void wm_draw_caption(int x, int y, int w, int icon, bool active);     /* title bar background */
 void wm_window_menu(window_t *w);              /* its system menu */
+void wm_paint_window(int x, int y, int w, int h, const char *title, int icon, bool active);
+void wm_paint_button(int x, int y, int kind, bool down, bool enabled, bool active);
+void wm_close_button_xy(int x, int y, int w, int *bx, int *by);
+int  wm_button_w(void);
+int  wm_button_h(void);
 
 /* system menu commands */
 enum { SC_RESTORE = 0x7F01, SC_MOVE, SC_SIZE, SC_MINIMIZE, SC_MAXIMIZE, SC_CLOSE };
@@ -20,10 +25,12 @@ enum {
     CMD_START_CONTROL, CMD_START_TASKBAR, CMD_START_APP,        /* + app index, up to 64 */
     CMD_START_DOC = CMD_START_APP + 64,                         /* + recent document, up to 16 */
     CMD_TASKBAR_CASCADE = CMD_START_DOC + 16, CMD_TASKBAR_TILE_H, CMD_TASKBAR_TILE_V,
-    CMD_TASKBAR_MINALL, CMD_TASKBAR_PROPS,
+    CMD_TASKBAR_MINALL, CMD_TASKBAR_PROPS, CMD_TASKBAR_TASKMGR,
     CMD_DESK_ARRANGE, CMD_DESK_LINEUP, CMD_DESK_REFRESH, CMD_DESK_NEW_FOLDER, CMD_DESK_NEW_TEXT,
     CMD_DESK_PROPS, CMD_DESK_OPEN, CMD_DESK_EXPLORE, CMD_DESK_DELETE, CMD_DESK_RENAME,
     CMD_DESK_ITEM_PROPS, CMD_DESK_EMPTY_TRASH,
+    CMD_START_LOGOFF, CMD_START_DOCS, CMD_START_COMPUTER, CMD_START_NETWORK, CMD_START_TASKMGR,
+    CMD_START_PROG, CMD_START_PROG_END = CMD_START_PROG + 32,
     CMD_SHELL_LAST
 };
 
@@ -45,7 +52,32 @@ int       menu_bar_hit(window_t *w, int x, int y);
 int       menu_bar_title_x(window_t *w, int i, int *width);
 int       menubar_y(window_t *w);
 
+/* startmenu.c: the XP Start menu */
+void startxp_size(const menu_t *m, int *w, int *h);
+void startxp_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h);
+int  startxp_hit(const menu_t *m, int px, int py);
+void startxp_draw(const menu_t *m, int px, int py, int hover);
+
+/* logon.c: users and the Welcome screen */
+const char *current_user_name(void);
+int         current_user_picture(void);
+bool logon_active(void);
+void logon_draw(void);
+void logon_press(void);
+void logon_key(int key, int mods);
+void logon_tick(void);
+
+/* setup.c: installing from the CD */
+bool setup_active(void);
+void setup_draw(void);
+void setup_press(void);
+void setup_release(void);
+void setup_key(int key, int mods);
+void setup_tick(void);
+
 /* taskbar.c */
+void balloon_draw(void);
+bool balloon_press(void);
 void taskbar_draw(void);
 bool taskbar_hit(int x, int y);
 void taskbar_press(bool right);

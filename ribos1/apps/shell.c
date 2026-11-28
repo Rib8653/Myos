@@ -3,6 +3,7 @@
 #include "apps.h"
 #include "../gui/wm_internal.h"
 #include "fs.h"
+#include "proc.h"
 
 static int app_index(const char *file)
 {
@@ -53,6 +54,105 @@ static menu_item_t app_item(const char *file)
     return (menu_item_t){ app_table[i].name, CMD_START_APP + i, NULL, app_table[i].icon, 0 };
 }
 
+/* ---- the XP look's Start menu (see gui/startmenu.c) ---------------------------- */
+
+#define MAX_SAMPLES 16
+static char sample_paths[MAX_SAMPLES][FS_PATH_MAX];
+static char sample_names[MAX_SAMPLES][FS_NAME_MAX + 1];
+static int nsamples;
+static menu_item_t sample_items[MAX_SAMPLES];
+static menu_t samples_menu = { "", sample_items, 0 };
+static menu_item_t xp_access_items[8], xp_games_items[3], xp_all_items[10], xp_items[20];
+static menu_t xp_access_menu = { "", xp_access_items, 8 };
+static menu_t xp_games_menu = { "", xp_games_items, 3 };
+static menu_t xp_all_menu = { "", xp_all_items, 0 };
+static menu_t xp_menu = { "", xp_items, 0 };
+
+static void load_samples(void)
+{
+    file_t *list[MAX_SAMPLES];
+    int n = fs_list(PROGRAMS_DIR, list, MAX_SAMPLES, false);
+    nsamples = 0;
+    for (int i = 0; i < n; i++) {
+        const char *base = fs_basename(list[i]->name), *dot = strrchr(base, '.');
+        if (list[i]->dir || !dot || strcasecmp(dot, ".exe"))
+            continue;
+        strlcpy(sample_paths[nsamples], list[i]->name, FS_PATH_MAX);
+        size_t len = MIN((size_t)(dot - base), (size_t)FS_NAME_MAX);
+        memcpy(sample_names[nsamples], base, len);
+        sample_names[nsamples][len] = 0;
+        sample_items[nsamples] = (menu_item_t){ sample_names[nsamples], CMD_START_PROG + nsamples, NULL, ICON_APP, 0 };
+        nsamples++;
+    }
+    if (!nsamples)
+        sample_items[nsamples++] = (menu_item_t){ "(Empty)", 0, NULL, ICON_NONE, MI_DISABLED };
+    samples_menu.count = nsamples;
+}
+
+static const menu_t *xp_start_menu(void)
+{
+    load_samples();
+    xp_games_items[0] = app_item("MINES.EXE");
+    xp_games_items[1] = app_item("PATIENCE.EXE");
+    xp_games_items[2] = app_item("REVERSI.EXE");
+    int a = 0;
+    xp_access_items[a++] = app_item("CALC.EXE");
+    xp_access_items[a++] = app_item("CLOCK.EXE");
+    xp_access_items[a++] = app_item("TERMINAL.EXE");
+    xp_access_items[a++] = app_item("EXPLORER.EXE");
+    xp_access_items[a++] = app_item("NOTEPAD.EXE");
+    xp_access_items[a++] = app_item("PAINT.EXE");
+    xp_access_items[a++] = app_item("SYSTEM.EXE");
+    xp_access_items[a++] = app_item("WELCOME.EXE");
+    xp_access_menu.count = a;
+    int n = 0;
+    xp_all_items[n++] = (menu_item_t){ "Accessories", 0, &xp_access_menu, ICON_PROGRAMS, 0 };
+    xp_all_items[n++] = (menu_item_t){ "Games", 0, &xp_games_menu, ICON_PROGRAMS, 0 };
+    xp_all_items[n++] = (menu_item_t){ "RibOS Samples", 0, &samples_menu, ICON_PROGRAMS, 0 };
+    xp_all_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, 0 };
+    xp_all_items[n++] = app_item("TERMINAL.EXE");
+    xp_all_items[n++] = app_item("EXPLORER.EXE");
+    xp_all_items[n++] = app_item("NETWORK.EXE");
+    xp_all_items[n++] = app_item("HELP.EXE");
+    xp_all_items[n++] = app_item("TASKMGR.EXE");
+    xp_all_menu.count = n;
+
+    n = 0;
+    menu_item_t it = app_item("EXPLORER.EXE");
+    it.label = "Explorer\nBrowse files and folders";
+    it.flags = MI_PINNED;
+    xp_items[n++] = it;
+    it = app_item("TERMINAL.EXE");
+    it.label = "Command Prompt\nType commands";
+    it.flags = MI_PINNED;
+    xp_items[n++] = it;
+    xp_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, 0 };
+    xp_items[n++] = app_item("NOTEPAD.EXE");
+    xp_items[n++] = app_item("PAINT.EXE");
+    xp_items[n++] = app_item("PATIENCE.EXE");
+    xp_items[n++] = app_item("CALC.EXE");
+    for (int i = 0; i < nsamples && i < 2; i++)
+        if (sample_items[i].cmd)
+            xp_items[n++] = (menu_item_t){ sample_names[i], CMD_START_PROG + i, NULL, ICON_APP, 0 };
+    xp_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, 0 };
+    xp_items[n++] = (menu_item_t){ "All Programs", 0, &xp_all_menu, ICON_NONE, MI_ALLPROG };
+    xp_items[n++] = (menu_item_t){ "Documents", CMD_START_DOCS, NULL, ICON_DOCUMENTS, MI_RIGHT | MI_DEFAULT };
+    xp_items[n++] = (menu_item_t){ "My Recent Documents", 0, &docs_menu, ICON_DOCUMENTS, MI_RIGHT | MI_DEFAULT };
+    xp_items[n++] = (menu_item_t){ "Computer", CMD_START_COMPUTER, NULL, ICON_COMPUTER, MI_RIGHT | MI_DEFAULT };
+    xp_items[n++] = (menu_item_t){ "Network", CMD_START_NETWORK, NULL, ICON_NETHOOD, MI_RIGHT | MI_DEFAULT };
+    xp_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Control Panel", CMD_START_CONTROL, NULL, ICON_CONTROL, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Task Manager", CMD_START_TASKMGR, NULL, ICON_SYSTEM, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Help and Support", CMD_START_HELP, NULL, ICON_HELP, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Search", CMD_START_FIND, NULL, ICON_FIND, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Run...", CMD_START_RUN, NULL, ICON_RUN, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Log Off", CMD_START_LOGOFF, NULL, ICON_KEY, MI_FOOTER };
+    xp_items[n++] = (menu_item_t){ "Turn Off Computer", CMD_START_SHUTDOWN, NULL, ICON_POWER, MI_FOOTER };
+    xp_menu.count = n;
+    return &xp_menu;
+}
+
 const menu_t *shell_start_menu(void)
 {
     games_items[0] = app_item("MINES.EXE");
@@ -77,6 +177,8 @@ const menu_t *shell_start_menu(void)
             docs_items[i] = (menu_item_t){ fs_basename(recent[i]), CMD_START_DOC + i, NULL, app_file_icon(recent[i]), 0 };
         docs_menu.count = nrecent;
     }
+    if (theme.xp)
+        return xp_start_menu();
     return &start_menu;
 }
 
@@ -122,6 +224,11 @@ void shell_run(const char *cmd)
         app_run(s, arg);
         return;
     }
+    char prog[FS_PATH_MAX];
+    if (proc_find(s, "", prog) && proc_check(prog) == PROG_OK) {
+        proc_spawn(prog, arg, NULL);
+        return;
+    }
     fs_normalize(s, path);
     if (fs_is_dir(path)) {
         explorer_open(path);
@@ -152,7 +259,16 @@ void shell_command(int cmd)
             wm_message_icon("Documents", "That document has been moved or deleted.", ICON_WARNING);
         return;
     }
+    if (cmd >= CMD_START_PROG && cmd < CMD_START_PROG + nsamples) {
+        proc_spawn(sample_paths[cmd - CMD_START_PROG], NULL, NULL);
+        return;
+    }
     switch (cmd) {
+    case CMD_START_LOGOFF:    wm_log_off_dialog(); break;
+    case CMD_START_DOCS:      explorer_open("Documents"); break;
+    case CMD_START_COMPUTER:  app_run("EXPLORER.EXE", "Computer"); break;
+    case CMD_START_NETWORK:   app_run("NETWORK.EXE", NULL); break;
+    case CMD_START_TASKMGR:   app_run("TASKMGR.EXE", NULL); break;
     case CMD_START_RUN:       wm_run_dialog(); break;
     case CMD_START_SHUTDOWN:  wm_shutdown_dialog(); break;
     case CMD_START_HELP:      app_run("HELP.EXE", NULL); break;
@@ -164,6 +280,7 @@ void shell_command(int cmd)
     case CMD_TASKBAR_TILE_H:  wm_tile(false); break;
     case CMD_TASKBAR_TILE_V:  wm_tile(true); break;
     case CMD_TASKBAR_MINALL:  wm_minimize_all(); break;
+    case CMD_TASKBAR_TASKMGR: app_run("TASKMGR.EXE", NULL); break;
     default:
         if (cmd >= CMD_DESK_ARRANGE && cmd < CMD_SHELL_LAST)
             desktop_command(cmd);

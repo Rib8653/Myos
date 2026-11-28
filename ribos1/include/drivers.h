@@ -88,3 +88,5 @@ typedef struct blockdev {
 void        block_register(blockdev_t *b);
 int         block_count(void);
 blockdev_t *block_get(int index);
+void        block_scan_partitions(void);         /* GPT partitions become devices too */
+blockdev_t *block_parent(blockdev_t *b);         /* the disk a partition is on, or NULL */

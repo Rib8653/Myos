@@ -81,6 +81,8 @@ typedef struct {
 
 static const efi_guid_t gop_guid  = { 0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } };
 static const efi_guid_t dtb_guid  = { 0xb1b621d5, 0xf19c, 0x41a5, { 0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0 } };
+static const efi_guid_t image_guid = { 0x5b1b31a1, 0x9562, 0x11d2, { 0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
+static const efi_guid_t path_guid  = { 0x09576e91, 0x6d3f, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
 static const efi_guid_t acpi_guid = { 0x8868e871, 0xe4f1, 0x11d3, { 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } };
 
 #define EFI_LOADER_DATA         2
@@ -153,10 +155,31 @@ static void read_memory_map(uint8_t *map, uint64_t size, uint64_t desc_size)
     }
 }
 
+/* Was RibOS started from a CD (the installation disc) or a hard disk? The
+ * device path of the device the image came from says so. */
+static void find_boot_media(efi_boot_services_t *bs, efi_handle_t image)
+{
+    struct { uint32_t revision; efi_handle_t parent; void *st; efi_handle_t device; } *li = NULL;
+    const uint8_t *node = NULL;
+    if (bs->handle_protocol(image, &image_guid, (void **)&li) || !li ||
+        bs->handle_protocol(li->device, &path_guid, (void **)&node) || !node)
+        return;
+    for (int i = 0; i < 32 && node[0] != 0x7F; i++) {
+        uint16_t len = node[2] | node[3] << 8;
+        if (node[0] == 4 && node[1] == 2)
+            efi_boot.boot_media = 1;            /* media: CD-ROM */
+        else if (node[0] == 4 && node[1] == 1 && !efi_boot.boot_media)
+            efi_boot.boot_media = 2;            /* media: hard drive partition */
+        if (len < 4)
+            break;
+        node += len;
+    }
+}
+
 efi_status_t efi_main(efi_handle_t image, efi_system_table_t *st)
 {
     efi_boot_services_t *bs = st->boot;
-    say(st, u"Starting RibOS 1.0...\r\n");
+    say(st, u"Starting RibOS...\r\n");
     bs->set_watchdog_timer(0, 0, 0, NULL);
 
     for (int i = 0; st->vendor && st->vendor[i] && i < (int)sizeof efi_boot.vendor - 1; i++)
@@ -168,6 +191,7 @@ efi_status_t efi_main(efi_handle_t image, efi_system_table_t *st)
             efi_boot.rsdp = (uintptr_t)st->tables[i].table;
     }
     find_framebuffer(bs);
+    find_boot_media(bs, image);
 
     uint64_t buf_size = 64 * 1024;
     void *map;

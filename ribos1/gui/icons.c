@@ -440,6 +440,36 @@ static void icon_paint(int id, int x, int y)
     case ICON_LOGO:
         logo_draw(x, y, 32);
         break;
+    case ICON_KEY:                  /* log off: a key on an orange tile */
+        gfx_gradient(x + 2, y + 2, 28, 28, 0xF7B040, 0xD9771A);
+        ui_round_outline(x + 1, y + 1, 30, 30, 0xA85A10);
+        gfx_fill_circle(x + 11, y + 13, 6, 0xFFE070);
+        gfx_fill_circle(x + 11, y + 13, 2, 0xD9771A);
+        gfx_fill(x + 15, y + 12, 12, 3, 0xFFE070);
+        gfx_fill(x + 22, y + 15, 2, 4, 0xFFE070);
+        gfx_fill(x + 25, y + 15, 2, 3, 0xFFE070);
+        break;
+    case ICON_POWER:                /* turn off: a power sign on a red tile */
+        gfx_gradient(x + 2, y + 2, 28, 28, 0xF06A4A, 0xC0300E);
+        ui_round_outline(x + 1, y + 1, 30, 30, 0x8A2008);
+        gfx_circle(x + 16, y + 17, 8, COL_WHITE);
+        gfx_circle(x + 16, y + 17, 7, COL_WHITE);
+        gfx_fill(x + 13, y + 6, 7, 6, 0xD84A28);
+        gfx_fill(x + 15, y + 6, 3, 11, COL_WHITE);
+        break;
+    case ICON_USERS:                /* two people */
+        gfx_fill_circle(x + 12, y + 10, 5, 0xF2C49A);
+        gfx_fill(x + 5, y + 16, 14, 13, 0x3A6FD8);
+        gfx_fill_circle(x + 21, y + 12, 5, 0xE8B48A);
+        gfx_fill(x + 15, y + 18, 13, 11, 0x3BA04A);
+        break;
+    case ICON_SETUP:                /* a computer and a CD */
+        monitor(x + 1, y + 2, 22, 18, COL_TEAL);
+        gfx_fill_circle(x + 22, y + 22, 9, 0xD8D8E8);
+        gfx_circle(x + 22, y + 22, 9, COL_GRAY);
+        gfx_fill_circle(x + 22, y + 22, 3, COL_WHITE);
+        gfx_circle(x + 22, y + 22, 3, COL_GRAY);
+        break;
     default:
         mini_window(x + 2, y + 5, 28, 22, COL_NAVY);
         break;

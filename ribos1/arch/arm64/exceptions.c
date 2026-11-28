@@ -35,6 +35,10 @@ void exception_handler(frame_t *f)
         gic_handle_irq();
         return;
     }
+    if (f->type == 8 || f->type == 9) {     /* from a program */
+        user_exception(f);
+        return;
+    }
     uint32_t ec = (f->esr >> 26) & 0x3F;
     panic("%s: %s\n"
           "ESR=%08lx  ELR=%016lx\n"

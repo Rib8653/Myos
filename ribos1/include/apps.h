@@ -35,6 +35,7 @@ window_t *reversi_launch(const char *arg);
 window_t *netapp_launch(const char *arg);
 window_t *sysinfo_launch(const char *arg);
 window_t *welcome_launch(const char *arg);
+window_t *taskmgr_launch(const char *arg);
 
 /* Explorer: a folder window, or the two-pane view with the folder tree.
  * Special places: "::Computer", "::Control Panel", "$Trash". */
@@ -45,6 +46,12 @@ void files_changed(void);         /* files changed: refresh the desktop and fold
 #define CMD_REFRESH 0x7D00        /* what files_changed() sends folder windows */
 void shell_run(const char *command);
 void shell_note_document(const char *path);       /* for Start > Documents */
+
+/* time zones (control.c) */
+int         zone_count(void);
+const char *zone_name(int i);
+int         zone_minutes(int i);
+int         zone_find(int minutes);
 
 /* text helpers shared by the programs */
 void format_size(uint32_t bytes, char *buf, size_t n);

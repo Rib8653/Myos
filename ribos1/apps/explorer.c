@@ -26,7 +26,11 @@ enum {
     CMD_OPEN = 1, CMD_EXPLORE, CMD_NEW_FOLDER, CMD_NEW_TEXT, CMD_DELETE, CMD_RENAME, CMD_PROPERTIES,
     CMD_RESTORE, CMD_EMPTY, CMD_CLOSE, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_TOOLBAR,
     CMD_STATUSBAR, CMD_LARGE, CMD_SMALL, CMD_LIST, CMD_DETAILS, CMD_REFRESH_VIEW, CMD_UP, CMD_ABOUT,
+    CMD_BACK = 40, CMD_FORWARD, CMD_GO, CMD_APP,
 };
+
+#define TASK_W 176          /* the XP look's task pane */
+#define HIST 8
 
 static const menu_item_t new_items[] = {
     { "Folder", CMD_NEW_FOLDER, NULL, ICON_FOLDER, 0 },
@@ -101,6 +105,10 @@ typedef struct {
     node_t tree[MAX_TREE];
     int ntree, tree_scroll;
     int tool_down;                  /* toolbar button held, -1 none */
+    char back[HIST][FS_PATH_MAX], fwd[HIST][FS_PATH_MAX];
+    int nback, nfwd;
+    struct { int x, y, w, h, cmd; char arg[FS_PATH_MAX]; } links[12];
+    int nlinks;
     int sb_drag;                    /* dragging the scroll bar thumb */
 } ex_t;
 
@@ -172,6 +180,7 @@ static void load(ex_t *e)
         add(e, "Network", "NETWORK.EXE", K_APPLET, ICON_NETWORK);
         add(e, "System", "SYSTEM.EXE", K_APPLET, ICON_SYSTEM);
         add(e, "Taskbar", "Taskbar", K_APPLET, ICON_TASKBAR);
+        add(e, "User Accounts", "User Accounts", K_APPLET, ICON_USERS);
     } else {
         file_t *list[MAX_ITEMS];
         int n = fs_list(e->path, list, MAX_ITEMS, is_trash(e));
@@ -249,9 +258,31 @@ static void retitle(window_t *w)
     w->icon = e->explore ? ICON_EXPLORER : place_icon(e->path);
 }
 
+static void push_hist(char (*stack)[FS_PATH_MAX], int *n, const char *path)
+{
+    if (*n == HIST) {
+        memmove(stack[0], stack[1], (HIST - 1) * FS_PATH_MAX);
+        (*n)--;
+    }
+    strlcpy(stack[(*n)++], path, FS_PATH_MAX);
+}
+
+static void go_to(window_t *w, const char *path)
+{
+    ex_t *e = w->data;
+    strlcpy(e->path, path, sizeof e->path);
+    load(e);
+    retitle(w);
+    wm_invalidate();
+}
+
 static void go(window_t *w, const char *path)
 {
     ex_t *e = w->data;
+    if (strcasecmp(e->path, path)) {
+        push_hist(e->back, &e->nback, e->path);
+        e->nfwd = 0;
+    }
     strlcpy(e->path, path, sizeof e->path);
     load(e);
     retitle(w);
@@ -263,7 +294,7 @@ static void go(window_t *w, const char *path)
 static void pane(window_t *w, int *x, int *y, int *pw, int *ph)
 {
     ex_t *e = w->data;
-    *x = e->explore ? TREE_W + 4 : 0;
+    *x = e->explore ? TREE_W + 4 : theme.xp ? TASK_W : 0;
     *y = e->toolbar ? TB_H : 0;
     *pw = w->cw - *x;
     *ph = w->ch - *y - (e->statusbar ? SB_H : 0);
@@ -359,23 +390,38 @@ static int item_at(window_t *w, int mx, int my)
 
 /* ---- drawing ------------------------------------------------------------------- */
 
-enum { T_UP, T_CUT, T_COPY, T_PASTE, T_DELETE, T_PROPS, T_LARGE, T_SMALL, T_LIST, T_DETAILS, T_COUNT };
-static const int tool_cmd[T_COUNT] = { CMD_UP, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_DELETE, CMD_PROPERTIES,
-                                       CMD_LARGE, CMD_SMALL, CMD_LIST, CMD_DETAILS };
+enum { T_BACK, T_FWD, T_UP, T_CUT, T_COPY, T_PASTE, T_DELETE, T_PROPS, T_LARGE, T_SMALL, T_LIST, T_DETAILS, T_COUNT };
+static const int tool_cmd[T_COUNT] = { CMD_BACK, CMD_FORWARD, CMD_UP, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_DELETE,
+                                       CMD_PROPERTIES, CMD_LARGE, CMD_SMALL, CMD_LIST, CMD_DETAILS };
 
 static int tool_x(int i)
 {
-    int x = 224;
+    int x = 4;
+    if (i >= T_UP) x += 6;
     if (i >= T_CUT) x += 8;
     if (i >= T_DELETE) x += 8;
     if (i >= T_LARGE) x += 8;
     return x + i * 24;
 }
 
-static void tool_glyph(int i, int x, int y)
+#define PLACE_X (tool_x(T_DETAILS) + 32)
+
+static void tool_glyph(int i, int x, int y, bool enabled)
 {
     uint32_t k = COL_BLACK;
     switch (i) {
+    case T_BACK:
+    case T_FWD: {                       /* a round green arrow */
+        uint32_t c = enabled ? 0x2E9A2E : 0xB8B8B0;
+        gfx_fill_circle(x + 8, y + 8, 8, c);
+        gfx_circle(x + 8, y + 8, 8, enabled ? 0x1E6A1E : 0x989890);
+        for (int j = 0; j < 5; j++) {
+            int cx = i == T_BACK ? x + 4 + j : x + 12 - j;
+            gfx_vline(cx, y + 8 - j, 2 * j + 1, COL_WHITE);
+        }
+        gfx_fill(i == T_BACK ? x + 8 : x + 3, y + 7, 6, 3, COL_WHITE);
+        break;
+    }
     case T_UP:
         icon_draw_small(ICON_FOLDER, x, y);
         ui_arrow(x + 8, y + 5, 0, k);
@@ -432,14 +478,23 @@ static void draw_toolbar(window_t *w)
     ex_t *e = w->data;
     ui_etched_hline(0, 0, w->cw);
     ui_etched_hline(0, TB_H - 2, w->cw);
-    /* the place box */
-    char name[FS_NAME_MAX + 16];
-    place_name(e->path, name, sizeof name);
-    ui_sunken(6, 4, 210, 22, theme.window);
-    icon_draw_small(place_icon(e->path), 10, 7);
-    gfx_set_view(w->cx + 30, w->cy + 4, 180, 22);
-    gfx_text_ellipsis(0, 3, 180, name, false, theme.window_text);
-    gfx_set_view(w->cx, w->cy, w->cw, w->ch);
+    /* the place box, with the whole path */
+    char name[FS_PATH_MAX + 16];
+    if (is_special(e) || !e->path[0])
+        place_name(e->path, name, sizeof name);
+    else
+        fs_display_path(e->path, name, sizeof name);
+    int bw = w->cw - PLACE_X - 6;
+    if (bw > 80) {
+        gfx_text(PLACE_X, 7, "Address", theme.shadow, COL_NONE);
+        int bx = PLACE_X + 50;
+        bw -= 50;
+        ui_sunken(bx, 4, bw, 22, theme.window);
+        icon_draw_small(place_icon(e->path), bx + 4, 7);
+        gfx_set_view(w->cx + bx + 24, w->cy + 4, bw - 28, 22);
+        gfx_text_ellipsis(0, 3, bw - 28, name, false, theme.window_text);
+        gfx_set_view(w->cx, w->cy, w->cw, w->ch);
+    }
     for (int i = 0; i < T_COUNT; i++) {
         int x = tool_x(i);
         if (x + 23 > w->cw)
@@ -448,7 +503,8 @@ static void draw_toolbar(window_t *w)
                     (i == T_LIST && e->view == V_LIST) || (i == T_DETAILS && e->view == V_DETAILS);
         ui_tool_button(x, 4, 23, 22, ICON_NONE, e->tool_down == i, down);
         int off = (e->tool_down == i || down) ? 1 : 0;
-        tool_glyph(i, x + 3 + off, 7 + off);
+        bool enabled = i == T_BACK ? e->nback > 0 : i == T_FWD ? e->nfwd > 0 : true;
+        tool_glyph(i, x + 3 + off, 7 + off, enabled);
     }
 }
 
@@ -580,6 +636,113 @@ static void draw_items(window_t *w)
     gfx_set_view(w->cx, w->cy, w->cw, w->ch);
 }
 
+/* ---- the XP look's task pane ------------------------------------------------- */
+
+static int first_selected(ex_t *e);
+static int selected_count(ex_t *e);
+#define selected_count_pub selected_count
+
+static void add_link(ex_t *e, int x, int y, int w, int cmd, const char *arg, int icon, const char *label)
+{
+    if (e->nlinks >= 12)
+        return;
+    icon_draw_small(icon, x, y);
+    gfx_text(x + 20, y, label, theme.link, COL_NONE);
+    e->links[e->nlinks].x = x;
+    e->links[e->nlinks].y = y;
+    e->links[e->nlinks].w = w;
+    e->links[e->nlinks].h = 18;
+    e->links[e->nlinks].cmd = cmd;
+    strlcpy(e->links[e->nlinks].arg, arg ? arg : "", FS_PATH_MAX);
+    e->nlinks++;
+}
+
+static int panel(int x, int y, int w, int lines, const char *title)
+{
+    int h = 26 + lines * 20 + 8;
+    gfx_gradient(x, y, w, 24, COL_WHITE, color_mix(theme.pane_top, COL_WHITE, 120));
+    gfx_fill(x, y + 24, w, h - 24, color_mix(theme.pane_top, COL_WHITE, 200));
+    gfx_pixel(x, y, theme.pane_top);
+    gfx_pixel(x + w - 1, y, theme.pane_top);
+    gfx_text_bold(x + 10, y + 4, title, theme.link);
+    return h;
+}
+
+static void draw_taskpane(window_t *w)
+{
+    ex_t *e = w->data;
+    int y0 = e->toolbar ? TB_H : 0, h = w->ch - y0 - (e->statusbar ? SB_H : 0);
+    gfx_gradient(0, y0, TASK_W, h, theme.pane_top, theme.pane_bottom);
+    e->nlinks = 0;
+    int x = 10, pw = TASK_W - 20, y = y0 + 10, n = selected_count_pub(e), i = first_selected(e);
+    bool files = !is_special(e);
+    if (is_trash(e)) {
+        y += panel(x, y, pw, 2, "Trash Tasks") + 10;
+        add_link(e, x + 10, y - 10 - 48, pw - 12, CMD_EMPTY, NULL, ICON_TRASH, "Empty the Trash");
+        add_link(e, x + 10, y - 10 - 28, pw - 12, CMD_RESTORE, NULL, ICON_FOLDER, n ? "Restore this item" : "Restore items");
+    } else if (!strcmp(e->path, COMPUTER) || !strcmp(e->path, CONTROL)) {
+        y += panel(x, y, pw, 2, "System Tasks") + 10;
+        add_link(e, x + 10, y - 10 - 48, pw - 12, CMD_APP, "SYSTEM.EXE", ICON_SYSTEM, "View system information");
+        add_link(e, x + 10, y - 10 - 28, pw - 12, CMD_APP, "TASKMGR.EXE", ICON_SETTINGS, "See running programs");
+    } else if (files) {
+        int lines = n ? 3 : 2;
+        y += panel(x, y, pw, lines, "File and Folder Tasks") + 10;
+        int ly = y - 10 - 8 - lines * 20;
+        if (n) {
+            add_link(e, x + 10, ly, pw - 12, CMD_RENAME, NULL, ICON_FILE, n == 1 ? "Rename this item" : "Rename");
+            add_link(e, x + 10, ly + 20, pw - 12, CMD_COPY, NULL, ICON_DOCUMENTS, "Copy this item");
+            add_link(e, x + 10, ly + 40, pw - 12, CMD_DELETE, NULL, ICON_ERROR, "Delete this item");
+        } else {
+            add_link(e, x + 10, ly, pw - 12, CMD_NEW_FOLDER, NULL, ICON_FOLDER, "Make a new folder");
+            add_link(e, x + 10, ly + 20, pw - 12, CMD_NEW_TEXT, NULL, ICON_FILE, "Make a text document");
+        }
+    }
+    /* other places */
+    static const struct { const char *path, *name; int icon; } places[] = {
+        { "::Computer", "Computer", ICON_COMPUTER }, { "Documents", "Documents", ICON_DOCUMENTS },
+        { "Desktop", "Desktop", ICON_DESKTOP }, { "$Trash", "Trash", ICON_TRASH },
+        { "::Control Panel", "Control Panel", ICON_CONTROL },
+    };
+    int nplaces = 0;
+    for (int k = 0; k < 5; k++)
+        nplaces += strcasecmp(places[k].path, e->path) != 0;
+    int top = y;
+    y += panel(x, y, pw, MIN(nplaces, 4), "Other Places") + 10;
+    int ly = top + 30, shown = 0;
+    for (int k = 0; k < 5 && shown < 4; k++) {
+        if (!strcasecmp(places[k].path, e->path))
+            continue;
+        add_link(e, x + 10, ly, pw - 12, CMD_GO, places[k].path, places[k].icon, places[k].name);
+        ly += 20;
+        shown++;
+    }
+    /* details */
+    top = y;
+    if (top + 90 < y0 + h) {
+        panel(x, y, pw, 3, "Details");
+        char line1[FS_NAME_MAX + 16], line2[64], line3[48];
+        if (i >= 0) {
+            item_t *it = &e->items[i];
+            strlcpy(line1, it->name, sizeof line1);
+            strlcpy(line2, it->kind == K_DIR ? "File Folder" : it->kind == K_FILE ? app_file_type(it->path) : "",
+                    sizeof line2);
+            if (it->kind == K_FILE)
+                format_size(it->size, line3, sizeof line3);
+            else
+                line3[0] = 0;
+        } else {
+            place_name(e->path, line1, sizeof line1);
+            ksnprintf(line2, sizeof line2, "%d item(s)", e->n);
+            line3[0] = 0;
+        }
+        gfx_set_view(w->cx + x + 8, w->cy + top + 28, pw - 14, 64);
+        gfx_text_ellipsis(0, 0, pw - 16, line1, true, COL_BLACK);
+        gfx_text(0, 18, line2, COL_BLACK, COL_NONE);
+        gfx_text(0, 36, line3, COL_BLACK, COL_NONE);
+        gfx_set_view(w->cx, w->cy, w->cw, w->ch);
+    }
+}
+
 static void paint(window_t *w)
 {
     ex_t *e = w->data;
@@ -588,6 +751,8 @@ static void paint(window_t *w)
         draw_toolbar(w);
     if (e->explore)
         draw_tree(w);
+    else if (theme.xp)
+        draw_taskpane(w);
     draw_items(w);
     if (e->statusbar)
         draw_status(w);
@@ -930,6 +1095,18 @@ static void command(window_t *w, int cmd)
     case CMD_LIST:       e->view = V_LIST, e->scroll = 0; break;
     case CMD_DETAILS:    e->view = V_DETAILS, e->scroll = 0; break;
     case CMD_UP:         up_level(w); break;
+    case CMD_BACK:
+        if (e->nback) {
+            push_hist(e->fwd, &e->nfwd, e->path);
+            go_to(w, e->back[--e->nback]);
+        }
+        break;
+    case CMD_FORWARD:
+        if (e->nfwd) {
+            push_hist(e->back, &e->nback, e->path);
+            go_to(w, e->fwd[--e->nfwd]);
+        }
+        break;
     case CMD_ABOUT:
         wm_message_icon("About RibOS", "RibOS " RIBOS_VERSION "\nA graphical operating system written from scratch: "
                                        "kernel, drivers, network and windows.", ICON_LOGO);
@@ -1054,6 +1231,20 @@ static void mouse(window_t *w, int ev, int x, int y, int buttons)
         wm_invalidate();
         return;
     }
+    /* the task pane */
+    if (!e->explore && theme.xp && x < TASK_W) {
+        for (int i = 0; i < e->nlinks; i++)
+            if (ui_hit(x, y, e->links[i].x, e->links[i].y, e->links[i].w, e->links[i].h)) {
+                if (e->links[i].cmd == CMD_GO)
+                    go(w, e->links[i].arg);
+                else if (e->links[i].cmd == CMD_APP)
+                    app_run(e->links[i].arg, NULL);
+                else
+                    command(w, e->links[i].cmd);
+                return;
+            }
+        return;
+    }
     /* the folder tree */
     if (e->explore && x < TREE_W) {
         int y0 = e->toolbar ? TB_H : 0;
@@ -1132,7 +1323,7 @@ static void key(window_t *w, int k, int mods)
     case KEY_DELETE: command(w, CMD_DELETE); return;
     case KEY_F2:    command(w, CMD_RENAME); return;
     case KEY_F5:    command(w, CMD_REFRESH_VIEW); return;
-    case KEY_BACKSPACE: command(w, CMD_UP); return;
+    case KEY_BACKSPACE: command(w, theme.xp ? CMD_BACK : CMD_UP); return;
     case KEY_MENU:  context_menu(w, first_selected(e), w->cx + w->cw / 3, w->cy + w->ch / 3); return;
     default:
         if (k < 127 && isalnum(k)) {            /* jump to the next name starting with it */
@@ -1191,7 +1382,7 @@ static window_t *create(const char *path, bool explore)
     if (explore)
         wm_set_client_size(w, MIN(640, scr_w - 60), MIN(400, scr_h - 140));
     else
-        wm_set_client_size(w, MIN(500, scr_w - 60), MIN(320, scr_h - 140));
+        wm_set_client_size(w, MIN(theme.xp ? 620 : 500, scr_w - 60), MIN(theme.xp ? 380 : 320, scr_h - 140));
     strlcpy(e->path, path, sizeof e->path);
     if (strncmp(e->path, "::", 2) && !is_trash(e)) {
         char n[FS_PATH_MAX];

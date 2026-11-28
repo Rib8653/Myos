@@ -23,6 +23,7 @@ file_t     *fs_get(int index);
 file_t     *fs_find(const char *path);
 bool        fs_is_dir(const char *path);       /* "" is the top folder */
 file_t     *fs_write(const char *path, const void *data, uint32_t size);
+file_t     *fs_write_nosync(const char *path, const void *data, uint32_t size);   /* fs_sync() later */
 file_t     *fs_mkdir(const char *path);
 bool        fs_delete(const char *path);       /* folders with everything in them */
 bool        fs_rename(const char *from, const char *to);    /* also moves */
@@ -44,6 +45,9 @@ uint32_t    fs_bytes_used(void);
 uint32_t    fs_bytes_total(void);
 bool        fs_sync(void);
 bool        fs_format(void);              /* format the first disk for RibFS */
+struct blockdev;
+bool        fs_use_disk(struct blockdev *b);  /* Setup: move everything to this partition */
+void        fs_release(struct blockdev *b);   /* Setup: stop writing to this disk */
 const char *fs_disk_name(void);
 bool        fs_disk_mounted(void);
 const char *fs_disk_status(void);

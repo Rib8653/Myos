@@ -1,6 +1,7 @@
 /* RibOS - the table of built-in programs. */
 #include "apps.h"
 #include "fs.h"
+#include "proc.h"
 
 const app_t app_table[] = {
     { "Explorer",     "EXPLORER.EXE", ICON_EXPLORER, "Browse your files and folders",   explorer_launch, false },
@@ -18,6 +19,7 @@ const app_t app_table[] = {
     { "Network",      "NETWORK.EXE",  ICON_NETWORK,  "Network status and tools",        netapp_launch,   true },
     { "System Information", "SYSTEM.EXE", ICON_SYSTEM, "About this computer",           sysinfo_launch,  true },
     { "Welcome",      "WELCOME.EXE",  ICON_LOGO,     "Tips for getting started",        welcome_launch,  true },
+    { "Task Manager", "TASKMGR.EXE",  ICON_SYSTEM,   "See and end running programs",    taskmgr_launch,  true },
 };
 const int app_count = ARRAY_SIZE(app_table);
 
@@ -65,8 +67,13 @@ window_t *app_open_file(const char *path)
     const char *ext = extension(path);
     if (fs_is_dir(path))
         return explorer_open(path);
-    if (!strcasecmp(ext, ".EXE"))
+    if (!strcasecmp(ext, ".EXE")) {
+        if (fs_find(path) && proc_check(path) != PROG_NOT_FOUND) {
+            proc_spawn(path, NULL, NULL);
+            return NULL;
+        }
         return app_run(fs_basename(path), NULL);
+    }
     shell_note_document(path);
     if (!strcasecmp(ext, ".PIC"))
         return app_run("PAINT.EXE", path);

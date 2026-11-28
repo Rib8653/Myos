@@ -36,6 +36,10 @@ extern const uint32_t ega_palette[16];
 #define FONT_H 16            /* both fonts: one line of text */
 typedef struct { int8_t xoff; uint8_t adv; uint16_t rows[16]; } ui_glyph_t;
 extern const ui_glyph_t font_ui[2][95];     /* regular, bold: ' ' to '~' */
+/* larger fonts (font_big.c): rows of up to 32 pixels, "height" per line */
+typedef struct { int8_t xoff; uint8_t adv; uint32_t rows[32]; } big_glyph_t;
+typedef struct { int height; const big_glyph_t *glyphs; } big_font_t;
+extern const big_font_t font_title, font_large, font_large_bold, font_huge;
 
 /* ---- gfx.c: drawing into the back buffer ------------------------------ */
 extern int scr_w, scr_h;
@@ -75,6 +79,10 @@ void     gfx_text_bold(int x, int y, const char *s, uint32_t fg);
 void     gfx_text_up(int x, int y, const char *s, bool bold, int scale, uint32_t fg);
 int      gfx_text_big(int x, int y, const char *s, bool bold, int scale, uint32_t fg);
 int      gfx_text_big_width(const char *s, bool bold, int scale);
+int      gfx_text_font(const big_font_t *f, int x, int y, const char *s, uint32_t fg);
+int      gfx_font_width(const big_font_t *f, const char *s);
+void     gfx_gradient(int x, int y, int w, int h, uint32_t top, uint32_t bottom);    /* top to bottom */
+void     gfx_grayscale(int x, int y, int w, int h);
 void     gfx_char(int x, int y, unsigned char ch, uint32_t fg, uint32_t bg);    /* fixed-width */
 int      gfx_mono(int x, int y, const char *s, uint32_t fg, uint32_t bg);
 int      gfx_mono_n(int x, int y, const char *s, int n, uint32_t fg, uint32_t bg);
@@ -103,6 +111,7 @@ void splash_done(void);
 /* ---- theme.c: colour schemes, patterns, wallpapers, settings --------------- */
 typedef struct theme {
     const char *name;
+    bool xp;                                /* the XP look; otherwise "classic" */
     uint32_t desktop, desktop_pattern;
     uint32_t title_active, title_active2, title_active_text;        /* two ends of a shaded bar */
     uint32_t title_inactive, title_inactive2, title_inactive_text;
@@ -110,12 +119,28 @@ typedef struct theme {
     uint32_t window, window_text;                                   /* edit fields, lists */
     uint32_t menu, menu_text, highlight, highlight_text;
     uint32_t tooltip;
+    /* the XP look */
+    uint32_t cap_top, cap_mid, cap_bottom;  /* active title bar, top to bottom */
+    uint32_t cap_in_top, cap_in_bottom;     /* inactive */
+    uint32_t frame, frame_in;               /* window borders */
+    uint32_t cap_text_shadow;
+    uint32_t bar_top, bar_bottom, bar_light;/* taskbar */
+    uint32_t tray_top, tray_bottom;
+    uint32_t start_top, start_bottom;       /* the Start button */
+    uint32_t task_btn, task_btn_down;       /* taskbar buttons */
+    uint32_t border;                        /* round buttons, check boxes */
+    uint32_t field_border;                  /* edit fields, lists */
+    uint32_t pane_top, pane_bottom;         /* Explorer's task pane */
+    uint32_t link;                          /* links in the task pane */
 } theme_t;
+int wm_title_h(void);                       /* depend on the look */
+int wm_taskbar_h(void);
 extern theme_t theme;
 extern const int theme_count;
 void        theme_apply(int index);
 int         theme_index(void);
 const char *theme_name(int index);
+bool        theme_is_xp(int index);
 void        theme_make(int index, theme_t *out);       /* for previews */
 uint32_t    color_mix(uint32_t a, uint32_t b, int t);   /* t/256 of the way from a to b */
 
@@ -152,7 +177,7 @@ enum {
     ICON_FOLDER, ICON_FOLDER_OPEN, ICON_PROGRAMS, ICON_DOCUMENTS, ICON_DRIVE,
     ICON_CDROM, ICON_HELP, ICON_FIND, ICON_RUN, ICON_SHUTDOWN, ICON_SETTINGS,
     ICON_NETHOOD, ICON_TASKBAR, ICON_APP, ICON_INFO, ICON_QUESTION,
-    ICON_WARNING, ICON_ERROR, ICON_LOGO, ICON_COUNT
+    ICON_WARNING, ICON_ERROR, ICON_LOGO, ICON_KEY, ICON_POWER, ICON_USERS, ICON_SETUP, ICON_COUNT
 };
 void icon_draw(int id, int x, int y);           /* 32x32 */
 void icon_draw_small(int id, int x, int y);     /* 16x16 */
@@ -168,6 +193,7 @@ void ui_bevel(int x, int y, int w, int h, bool raised);         /* buttons; sunk
 void ui_bevel_thin(int x, int y, int w, int h, bool raised);    /* status bar panes */
 void ui_window_frame(int x, int y, int w, int h);
 void ui_etched_hline(int x, int y, int w);
+void ui_round_outline(int x, int y, int w, int h, uint32_t c);
 void ui_focus_rect(int x, int y, int w, int h);                 /* dotted */
 void ui_button(int x, int y, int w, int h, const char *label, bool pressed, bool is_default);
 void ui_button_disabled(int x, int y, int w, int h, const char *label);
@@ -193,16 +219,18 @@ int  ui_slider_value(int px, int x, int w, int min, int max);
 void ui_icon_label(int cx, int y, int max_w, const char *label, bool selected, uint32_t fg, uint32_t bg);
 
 /* ---- the window manager (wm.c, menu.c, taskbar.c, dialog.c, desktop.c) ---- */
-#define TITLE_H    18
+#define TITLE_H    wm_title_h()
 #define MENU_H     19
 #define FRAME      4            /* resizable border */
 #define THIN_FRAME 3
-#define TASKBAR_H  28
+#define TASKBAR_H  wm_taskbar_h()
 
 enum { EV_DOWN, EV_UP, EV_MOVE, EV_DBLCLICK };
 
 /* a menu item; label "-" is a separator, a tab separates the shortcut */
-enum { MI_CHECKED = 1, MI_DISABLED = 2, MI_RADIO = 4, MI_DEFAULT = 8 };
+enum { MI_CHECKED = 1, MI_DISABLED = 2, MI_RADIO = 4, MI_DEFAULT = 8,
+       /* where items go in the XP Start menu */
+       MI_PINNED = 0x100, MI_RIGHT = 0x200, MI_FOOTER = 0x400, MI_ALLPROG = 0x800 };
 typedef struct menu_item {
     const char *label;
     int cmd;
@@ -271,6 +299,8 @@ void      wm_message_icon(const char *title, const char *text, int icon);
 void      wm_confirm(const char *title, const char *text, void (*cb)(void *ctx, bool ok), void *ctx);
 void      wm_prompt(const char *title, const char *label, const char *initial,
                     void (*cb)(void *ctx, bool ok, const char *text), void *ctx);
+void      wm_prompt_secret(const char *title, const char *label,
+                           void (*cb)(void *ctx, bool ok, const char *text), void *ctx);
 /* the Open / Save As box; folder is where it starts */
 void      wm_file_dialog(bool save, const char *title, const char *folder, const char *name,
                          void (*cb)(void *ctx, bool ok, const char *path), void *ctx);
@@ -281,5 +311,29 @@ void      wm_desktop_refresh(void);                     /* the desktop folder ch
 void      wm_start_saver(int index);                    /* show a screen saver now */
 extern const char *const saver_names[];
 extern const int saver_count;
+extern uint32_t idle_ms;                                /* for Task Manager */
+/* a balloon from the notification area; clicking it calls on_click */
+void      wm_balloon(const char *title, const char *text, void (*on_click)(void));
+void      wm_log_off(void);
+void      wm_turn_off_dialog(void);                     /* the XP look's Turn Off Computer */
+void      wm_log_off_dialog(void);
+
+/* ---- logon.c: user accounts and the Welcome screen ---------------------------- */
+typedef struct { char name[32]; uint32_t hash; int picture; } user_t;
+uint32_t password_hash(const char *password);           /* 0 for no password */
+void     users_load(void);
+void     users_save(void);
+bool     users_installed(void);                         /* accounts were set up (by Setup) */
+int      users_count(void);
+user_t  *users_get(int i);
+int      users_current(void);
+bool     users_add(const char *name, const char *password, int picture);
+bool     users_remove(int i);
+void     logon_start(void);                             /* show the Welcome screen */
+void     setup_start(void);                             /* Setup, when started from the CD */
+void     logon_auto(void);                              /* log on as the only user */
+void     user_picture(int x, int y, int size, int which);
+#define  USER_PICTURES 6
+
 void      wm_run(void) __attribute__((noreturn));
 void      wm_end_session(bool restart) __attribute__((noreturn));

@@ -5,7 +5,7 @@
 /* register frame saved by vectors.S */
 typedef struct frame {
     uint64_t x[31];
-    uint64_t pad0;
+    uint64_t sp_el0;
     uint64_t elr, spsr, esr, far, type, pad1;
     __uint128_t q[32];
     uint64_t fpcr, fpsr;
@@ -43,12 +43,15 @@ typedef struct efi_boot {
     uint32_t  fb_width, fb_height, fb_pitch;
     bool      fb_rgb;                   /* red in the low byte (else blue) */
     char      vendor[40];
+    int       boot_media;               /* 1 a CD, 2 a hard disk */
 } efi_boot_t;
 extern efi_boot_t efi_boot;
 
 bool fdt_parse(const void *dtb);
 bool acpi_parse(uintptr_t rsdp);
 void mmu_init(void);
+uint64_t *mmu_kernel_tables(void);       /* the level-0 table */
+void user_exception(frame_t *f);         /* exceptions from programs (user.c) */
 void gic_init(void);
 void gic_enable(int intid);
 void gic_handle_irq(void);
