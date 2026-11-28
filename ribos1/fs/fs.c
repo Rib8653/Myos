@@ -17,7 +17,7 @@
 #include "fs.h"
 #include "drivers.h"
 
-#define MAX_VOLUME_BYTES (4u * 1024 * 1024)
+#define MAX_VOLUME_BYTES (24u * 1024 * 1024)
 
 static file_t files[FS_MAX_FILES];
 static int nfiles;

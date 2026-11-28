@@ -8,11 +8,13 @@
 #include "gui.h"
 
 #define PROGRAMS_DIR "Program Files/RibOS Samples"
+#define WIN_PROGRAMS_DIR "Program Files/Windows Samples"
 
 typedef struct proc proc_t;
 
 /* what kind of file this is, for a friendly message */
-enum { PROG_OK, PROG_NOT_FOUND, PROG_WINDOWS, PROG_OTHER_CPU, PROG_NOT_PROGRAM, PROG_UNSUPPORTED };
+enum { PROG_OK, PROG_NOT_FOUND, PROG_WINDOWS_X64, PROG_WINDOWS_X86, PROG_DOS, PROG_DLL, PROG_OTHER_CPU,
+       PROG_NOT_PROGRAM, PROG_UNSUPPORTED };
 int      proc_check(const char *path);
 const char *proc_problem(int check, const char *name, char *buf, size_t n);
 

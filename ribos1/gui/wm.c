@@ -49,6 +49,27 @@ static struct {
 static struct { bool on; window_t *list[MAX_WINDOWS]; int n, sel; } sw;
 
 void wm_invalidate(void) { dirty = true; }
+void wm_pointer(int *x, int *y) { *x = ptr_x; *y = ptr_y; }
+
+/* the clipboard: text, shared by everything */
+static char *clip_text;
+static int clip_len;
+void clipboard_set(const char *s, int n)
+{
+    char *t = kmalloc(n + 1);
+    if (!t)
+        return;
+    memcpy(t, s, n);
+    t[n] = 0;
+    kfree(clip_text);
+    clip_text = t;
+    clip_len = n;
+}
+const char *clipboard_get(int *n)
+{
+    *n = clip_len;
+    return clip_text ? clip_text : "";
+}
 window_t *wm_focused(void) { return focus; }
 int wm_count(void) { return nwins; }
 window_t *wm_get(int i) { return (i >= 0 && i < nwins) ? wins[i] : NULL; }
@@ -75,6 +96,14 @@ static bool alive(window_t *w)
 
 static int frame_of(window_t *w) { return w->resizable ? FRAME : THIN_FRAME; }
 static int deco_top(window_t *w) { return frame_of(w) + TITLE_H + 1 + (w->nmenus ? MENU_H : 0); }
+
+/* how far the client area is in from each edge of a window's frame */
+void wm_frame_extents(bool resizable, int *l, int *t, int *r, int *b)
+{
+    int f = resizable ? FRAME : THIN_FRAME;
+    *l = *r = *b = f;
+    *t = f + TITLE_H + 1;
+}
 
 int menubar_y(window_t *w) { return w->y + frame_of(w) + TITLE_H + 1; }
 
@@ -1030,6 +1059,16 @@ static void handle_move(void)
         send_mouse(capture, EV_MOVE);
     } else {
         desktop_move();
+        int ht = HT_NONE;
+        window_t *w = window_at(ptr_x, ptr_y, &ht, NULL);
+        static window_t *hover;
+        if (w && w->want_moves && ht == HT_CLIENT && !menu_is_open()) {
+            send_mouse(w, EV_MOVE);
+            hover = w;
+        } else if (hover && alive(hover) && hover != w) {
+            send_mouse(hover, EV_MOVE);         /* one last move: the mouse has left */
+            hover = NULL;
+        }
     }
     update_pointer_shape();
 }

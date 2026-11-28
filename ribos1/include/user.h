@@ -17,10 +17,12 @@ void *arch_as_create(uintptr_t phys, size_t size);
 void  arch_as_destroy(void *as);
 void  arch_frame_init(void *frame, uintptr_t entry, uintptr_t sp, uint64_t a0, uint64_t a1);
 void  arch_frame_set_result(void *frame, uint64_t value);
+void  arch_frame_set_reg(void *frame, int reg, uint64_t value);   /* x0-x30 on arm64 */
 /* run the program until its time slice ends or it stops; returns USER_* */
 int   arch_user_run(void *as, void *frame, uint32_t slice_ms);
 void  arch_sync_icache(void *p, size_t n);
-const char *arch_user_fault(void);  /* what went wrong after USER_FAULT */
+const char *arch_user_fault(void);
+uint64_t arch_user_fault_pc(void);   /* where it happened */  /* what went wrong after USER_FAULT */
 
 /* kernel/proc.c, called from the architecture's system call trap: args[0]
  * receives the result */

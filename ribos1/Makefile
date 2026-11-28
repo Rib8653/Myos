@@ -78,6 +78,25 @@ ifeq ($(ARCH),arm64)
 endif
 OBJ += $(OUT)/programs_blob.o
 
+# ---- Windows programs (arm64): RibOS's own kernel32/user32/gdi32/msvcrt.dll,
+# built from win32/dll as real ARM64 DLLs with clang and lld-link, and the
+# sample Windows programs in win32/samples/<name>/ (see win32/README.md).
+# They are built into the kernel and copied to C:\Windows\System32 and
+# C:\Program Files\Windows Samples when RibOS starts.
+ifeq ($(ARCH),arm64)
+  WIN_CC      ?= clang
+  WIN_LINK    ?= lld-link
+  WIN_CFLAGS  := --target=aarch64-pc-windows-msvc -O2 -ffreestanding -fno-builtin -fno-stack-protector \
+                 -mno-stack-arg-probe -fno-math-errno -Wall -Wno-unused-parameter -Iwin32/include
+  WIN_DLL_CFLAGS := $(WIN_CFLAGS) -Iinclude -Wno-dll-attribute-on-redeclaration -Wno-empty-body
+  WOUT        := $(OUT)/win32
+  WIN_DLLS    := kernel32 gdi32 user32 msvcrt
+  WIN_DLL_FILES := $(patsubst %,$(WOUT)/%.dll,$(WIN_DLLS))
+  WIN_SAMPLES := $(notdir $(patsubst %/,%,$(wildcard win32/samples/*/)))
+  WIN_SAMPLE_EXES := $(patsubst %,$(WOUT)/samples/%.exe,$(WIN_SAMPLES))
+  WIN_HDRS    := $(wildcard win32/include/*.h) win32/dll/w32.h include/abi.h
+endif
+
 .PHONY: all iso run run-iso test test-iso clean programs
 
 all: $(TARGET)
@@ -123,9 +142,59 @@ $(OUT)/programs/%.exe: $$(wildcard programs/$$*/*.c) $(PROG_SDK) programs/sdk/us
 	      -Wl,-z,max-page-size=4096 -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -o $@ $(PROG_SDK) $(wildcard programs/$*/*.c) -lgcc
 	@echo "Built $@"
 
-$(OUT)/programs_blob.c: $(PROG_EXES) tools/mkblob.py
+# the Windows DLLs: each imports from the ones before it
+$(WOUT)/%.o: win32/dll/%.c $(WIN_HDRS)
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_DLL_CFLAGS) -DRIB_DLL_$(shell echo $* | tr a-z A-Z) -c $< -o $@
+
+$(WOUT)/font_%.c: gui/font_%.c
+	@mkdir -p $(dir $@)
+	sed 's|#include "gui.h"|#include "shim/gui.h"|' $< > $@
+
+$(WOUT)/font_%.o: $(WOUT)/font_%.c win32/dll/shim/gui.h
+	$(WIN_CC) $(WIN_DLL_CFLAGS) -Iwin32/dll -c $< -o $@
+
+WIN_LINK_DLL = $(WIN_LINK) /nologo /dll /noentry /machine:arm64 /nodefaultlib /out:$@ /implib:$(basename $@).lib
+
+$(WOUT)/kernel32.dll: $(WOUT)/kernel32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o
+	$(WIN_LINK_DLL) $^
+
+$(WOUT)/gdi32.dll: $(WOUT)/gdi32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/font_ui.o $(WOUT)/font_big.o $(WOUT)/kernel32.dll
+	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
+
+$(WOUT)/user32.dll: $(WOUT)/user32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll $(WOUT)/gdi32.dll
+	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib $(WOUT)/gdi32.lib
+
+$(WOUT)/msvcrt.dll: $(WOUT)/msvcrt.o $(WOUT)/w32lib.o $(WOUT)/kernel32.dll
+	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
+
+$(WOUT)/crt/%.o: win32/crt/%.c $(WIN_HDRS)
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_CFLAGS) -c $< -o $@
+
+# a sample with a WinMain is a GUI program; otherwise a console one
+$(WOUT)/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $(WIN_HDRS) $(WIN_DLL_FILES) $(WOUT)/crt/console.o $(WOUT)/crt/gui.o
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_CFLAGS) -c $(wildcard win32/samples/$*/*.c) -o $(WOUT)/samples/$*.o
+	if grep -q WinMain $(wildcard win32/samples/$*/*.c); then \
+	    $(WIN_LINK) /nologo /machine:arm64 /nodefaultlib /subsystem:windows /entry:WinMainCRTStartup /out:$@ \
+	        $(WOUT)/crt/gui.o $(WOUT)/samples/$*.o $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
+	else \
+	    $(WIN_LINK) /nologo /machine:arm64 /nodefaultlib /subsystem:console /entry:mainCRTStartup /out:$@ \
+	        $(WOUT)/crt/console.o $(WOUT)/samples/$*.o $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
+	fi
+	@echo "Built $@"
+
+# everything built into the kernel, each as "where it goes on C:=the file",
+# with "|" for a space
+cap = $(shell python3 -c "import sys; n=sys.argv[1]; print(n[:1].upper()+n[1:])" $(1))
+BLOB_FILES := $(foreach p,$(PROG_EXES),Program|Files/RibOS|Samples/$(call cap,$(notdir $(p)))=$(p)) \
+              $(foreach d,$(WIN_DLL_FILES),Windows/System32/$(notdir $(d))=$(d)) \
+              $(foreach s,$(WIN_SAMPLES),Program|Files/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/samples/$(s).exe)
+
+$(OUT)/programs_blob.c: $(PROG_EXES) $(WIN_DLL_FILES) $(WIN_SAMPLE_EXES) tools/mkblob.py
 	@mkdir -p $(OUT)
-	python3 tools/mkblob.py $@ $(PROG_EXES)
+	python3 tools/mkblob.py $@ $(foreach f,$(BLOB_FILES),'$(f)')
 
 $(OUT)/programs_blob.o: $(OUT)/programs_blob.c
 	$(CC) $(CFLAGS) -c $< -o $@

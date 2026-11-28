@@ -32,11 +32,38 @@ enum {
     SYS_MESSAGE,            /* (title, text): a message box                  */
     SYS_WIN_TITLE,          /* (win, title)                                  */
     SYS_RUN,                /* (program or file, argument): 0, or -1         */
+    /* added for RibOS 7 and the Windows programs layer */
+    SYS_WIN_PRESENT,        /* (win, pixels, width, height): a picture of any size; the
+                               window's client area takes that size if the size changed
+                               because of the program (not the user)                    */
+    SYS_WIN_PLACE,          /* (win, x, y, width, height): -1 keeps a value; client size */
+    SYS_WIN_INFO,           /* (win, int32_t out[8]): frame x y w h, client x y w h;
+                               win 0: screen w h, work area x y w h, mouse x y         */
+    SYS_MSGBOX,             /* (title, text, type): waits; RIBOS_ID_*                  */
+    SYS_MKDIR,              /* (path): 0, or -1                                        */
+    SYS_W32_MISSING,        /* x16 = which: a Windows function RibOS does not have     */
+    SYS_WIN_STATE,          /* (win, RIBOS_SHOW_*)                                     */
+    SYS_CLIPBOARD,          /* (buf, len, set): set text, or get it (bytes)            */
     SYS_COUNT
 };
 
 /* window flags */
-#define RIBOS_WIN_RESIZABLE 1   /* reserved */
+#define RIBOS_WIN_RESIZABLE 1   /* the user can change its size (and maximize it) */
+#define RIBOS_WIN_NO_MIN    2
+#define RIBOS_WIN_MOVES     4   /* send mouse moves even with no button down */
+#define RIBOS_WIN_AT        8   /* SYS_WIN_CREATE's 5th and 6th arguments are x, y */
+
+/* SYS_WIN_STATE */
+enum { RIBOS_SHOW_NORMAL = 1, RIBOS_SHOW_MINIMIZE, RIBOS_SHOW_MAXIMIZE, RIBOS_SHOW_FOCUS };
+
+/* SYS_MSGBOX: type = buttons | icon; the result is the button's id */
+enum { RIBOS_MB_OK, RIBOS_MB_OKCANCEL, RIBOS_MB_ABORTRETRYIGNORE, RIBOS_MB_YESNOCANCEL, RIBOS_MB_YESNO,
+       RIBOS_MB_RETRYCANCEL };
+#define RIBOS_MB_ICONERROR    0x10
+#define RIBOS_MB_ICONQUESTION 0x20
+#define RIBOS_MB_ICONWARNING  0x30
+#define RIBOS_MB_ICONINFO     0x40
+enum { RIBOS_ID_OK = 1, RIBOS_ID_CANCEL, RIBOS_ID_ABORT, RIBOS_ID_RETRY, RIBOS_ID_IGNORE, RIBOS_ID_YES, RIBOS_ID_NO };
 
 /* events */
 enum {
@@ -46,6 +73,9 @@ enum {
     RIBOS_EV_MOUSE_UP,
     RIBOS_EV_MOUSE_MOVE,
     RIBOS_EV_CLOSE,         /* the close button of window "win" was clicked  */
+    RIBOS_EV_RESIZE,        /* the user changed the client size to x, y      */
+    RIBOS_EV_WHEEL,         /* reserved                                      */
+    RIBOS_EV_ACTIVATE,      /* key = 1: the window became active, 0: not     */
 };
 
 typedef struct {
@@ -71,3 +101,25 @@ enum {
 typedef struct {
     int32_t sec, min, hour, day, month, year, weekday;
 } ribos_time_t;
+
+/* ---- Windows programs (kernel/pe.c and win32/) -----------------------------
+ * The kernel loads a Windows program and the DLLs it needs into the
+ * program's memory, then starts kernel32.dll's RibStartProcess with x0
+ * pointing at this. */
+#define RIBOS_PE_MAX_MODS 32
+#define RIBOS_PE_MAX_INIT 48
+typedef struct {
+    uint64_t base, size;
+    char name[32];                  /* lower case, e.g. "user32.dll" */
+} ribos_pe_module_t;
+typedef struct {
+    uint64_t entry;                 /* the program's entry point */
+    uint64_t image_base;
+    uint64_t teb, peb;
+    uint64_t stack_base, stack_limit;
+    uint32_t gui, nmods, ninit, pid;
+    char cmdline[512];              /* "C:\Program Files\x\prog.exe" arguments */
+    char exe_path[260];             /* C:\Program Files\x\prog.exe */
+    ribos_pe_module_t mods[RIBOS_PE_MAX_MODS];
+    struct { uint64_t fn, module; } init[RIBOS_PE_MAX_INIT];  /* fn(module, 1, 0) */
+} ribos_pe_start_t;

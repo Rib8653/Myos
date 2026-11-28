@@ -11,7 +11,7 @@
 #define FILE_ROWS 9
 #define ROW 18
 
-enum { D_MESSAGE, D_CONFIRM, D_PROMPT, D_RUN, D_SHUTDOWN, D_FILE, D_TURNOFF, D_LOGOFF };
+enum { D_MESSAGE, D_CONFIRM, D_PROMPT, D_RUN, D_SHUTDOWN, D_FILE, D_TURNOFF, D_LOGOFF, D_MSGBOX };
 enum { B_OK, B_CANCEL, B_BROWSE, B_UP };
 
 static struct {
@@ -25,6 +25,8 @@ static struct {
     int caret;
     void (*confirm_cb)(void *ctx, bool ok);
     void (*text_cb)(void *ctx, bool ok, const char *text);
+    void (*id_cb)(void *ctx, int id);       /* D_MSGBOX */
+    int user_ids[3];
     void *ctx;
     int x, y, w, h;
     int nbuttons;
@@ -153,6 +155,27 @@ static void open_box(int kind, const char *title, const char *text, int icon)
         set_buttons(1, "OK", B_OK, NULL, 0, NULL, 0);
     int content_h = MAX(dlg.nlines * FONT_H, 32);
     place(MAX(tw + 80, dlg.nbuttons * (BTN_W + 6) + 40), TITLE_H + 6 + 20 + content_h + 20 + BTN_H + 14);
+}
+
+/* a message box with up to three buttons of the caller's choosing; cb gets
+ * the id of the button pressed (Enter: the first, Esc: the last) */
+void wm_msgbox(const char *title, const char *text, int icon, int n, const char *const *labels, const int *ids,
+               void (*cb)(void *ctx, int id), void *ctx)
+{
+    open_common(D_MSGBOX, title, text, icon);
+    wrap(360);
+    n = CLAMP(n, 1, 3);
+    dlg.nbuttons = n;
+    for (int i = 0; i < n; i++) {
+        dlg.labels[i] = labels[i];
+        dlg.ids[i] = 100 + i;
+        dlg.user_ids[i] = ids[i];
+    }
+    dlg.id_cb = cb;
+    dlg.ctx = ctx;
+    int tw = MAX(text_width_max(), 160);
+    int content_h = MAX(dlg.nlines * FONT_H, 32);
+    place(MAX(tw + 80, n * (BTN_W + 6) + 40), TITLE_H + 6 + 20 + content_h + 20 + BTN_H + 14);
 }
 
 void wm_message(const char *title, const char *text) { open_box(D_MESSAGE, title, text, ICON_INFO); }
@@ -399,6 +422,7 @@ void dlg_draw(void)
     switch (dlg.kind) {
     case D_MESSAGE:
     case D_CONFIRM:
+    case D_MSGBOX:
         icon_draw(dlg.icon, cx, cy);
         draw_lines(cx + 52, cy + (dlg.nlines == 1 ? 8 : 0));
         break;
@@ -501,6 +525,12 @@ static void finish(int id)
     }
     dlg.open = false;
     wm_invalidate();
+    if (kind == D_MSGBOX) {
+        int which = id >= 100 ? id - 100 : id == B_OK ? 0 : dlg.nbuttons - 1;
+        if (dlg.id_cb)
+            dlg.id_cb(ctx, dlg.user_ids[CLAMP(which, 0, 2)]);
+        return;
+    }
     if (kind == D_CONFIRM && ccb)
         ccb(ctx, ok);
     else if ((kind == D_PROMPT || kind == D_FILE) && tcb)

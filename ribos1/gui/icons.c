@@ -470,6 +470,95 @@ static void icon_paint(int id, int x, int y)
         gfx_fill_circle(x + 22, y + 22, 3, COL_WHITE);
         gfx_circle(x + 22, y + 22, 3, COL_GRAY);
         break;
+    case ICON_EXE:                  /* a Windows program: a window with four panes */
+        gfx_fill(x + 2, y + 5, 28, 22, COL_WHITE);
+        gfx_rect(x + 2, y + 5, 28, 22, 0x1F3F8F);
+        gfx_gradient(x + 3, y + 6, 26, 5, 0x5B9BEA, 0x2860C8);
+        gfx_fill(x + 9, y + 14, 6, 5, 0xE8502A);
+        gfx_fill(x + 16, y + 14, 6, 5, 0x5CB82A);
+        gfx_fill(x + 9, y + 20, 6, 5, 0x2C8AE8);
+        gfx_fill(x + 16, y + 20, 6, 5, 0xF8C020);
+        break;
+    case ICON_DLL:                  /* a page with gears */
+        page(x, y, COL_WHITE);
+        gfx_fill_circle(x + 15, y + 19, 6, 0x8890A0);
+        gfx_fill_circle(x + 15, y + 19, 2, COL_WHITE);
+        for (int i = 0; i < 4; i++)
+            gfx_fill(x + 14 + (i == 1) * 6 - (i == 3) * 6, y + 18 + (i == 2) * 6 - (i == 0) * 6, 3, 3, 0x8890A0);
+        break;
+    case ICON_IE:                   /* a blue globe in an orbit */
+        gfx_fill_circle(x + 16, y + 16, 11, 0x1E78D8);
+        gfx_fill_circle(x + 14, y + 13, 6, 0x5EB0F8);
+        gfx_fill(x + 9, y + 15, 14, 3, COL_WHITE);
+        gfx_fill_circle(x + 16, y + 16, 5, 0x1E78D8);
+        gfx_fill(x + 11, y + 15, 12, 2, COL_WHITE);
+        for (int i = 0; i < 32; i++) {
+            int ox = x + 16 + (i - 16), oy = y + 16 - (i - 16) / 3 - (((i - 16) * (i - 16)) / 40) + 4;
+            gfx_fill(ox, oy, 2, 2, 0xF8B820);
+        }
+        break;
+    case ICON_STICKY:               /* yellow notes */
+        gfx_fill(x + 8, y + 3, 20, 20, 0xF2E27A);
+        gfx_rect(x + 8, y + 3, 20, 20, 0xB8A030);
+        gfx_fill(x + 3, y + 9, 20, 20, 0xFDF4A0);
+        gfx_rect(x + 3, y + 9, 20, 20, 0xB8A030);
+        gfx_fill(x + 3, y + 9, 20, 3, 0xF0DE68);
+        for (int i = 0; i < 3; i++)
+            gfx_hline(x + 6, y + 16 + 4 * i, 14 - 4 * (i == 2), 0x8A7A30);
+        break;
+    case ICON_SNIP:                 /* scissors over a dashed frame */
+        for (int i = 0; i < 26; i += 4) {
+            gfx_hline(x + 3 + i, y + 3, 2, COL_GRAY);
+            gfx_hline(x + 3 + i, y + 28, 2, COL_GRAY);
+            gfx_vline(x + 3, y + 3 + i, 2, COL_GRAY);
+            gfx_vline(x + 28, y + 3 + i, 2, COL_GRAY);
+        }
+        gfx_thick_line(x + 9, y + 7, x + 21, y + 20, 2, 0x6A6A78);
+        gfx_thick_line(x + 22, y + 7, x + 10, y + 20, 2, 0x8A8A98);
+        gfx_circle(x + 9, y + 23, 4, 0xD03030);
+        gfx_circle(x + 22, y + 23, 4, 0xD03030);
+        gfx_circle(x + 9, y + 23, 3, 0xD03030);
+        gfx_circle(x + 22, y + 23, 3, 0xD03030);
+        break;
+    case ICON_GADGETS:              /* a clock gadget and a meter */
+        gfx_fill_circle(x + 12, y + 13, 10, 0x30343C);
+        gfx_fill_circle(x + 12, y + 13, 8, COL_WHITE);
+        gfx_line(x + 12, y + 13, x + 12, y + 7, COL_BLACK);
+        gfx_line(x + 12, y + 13, x + 16, y + 15, COL_BLACK);
+        gfx_fill(x + 18, y + 20, 12, 10, 0x2A2E38);
+        gfx_fill(x + 20, y + 25, 2, 3, 0x40D040);
+        gfx_fill(x + 23, y + 23, 2, 5, 0x40D040);
+        gfx_fill(x + 26, y + 21, 2, 7, 0xE0C030);
+        break;
+    case ICON_WORDPAD:              /* a page with a blue "A" */
+        page(x, y, COL_WHITE);
+        gfx_thick_line(x + 10, y + 26, x + 15, y + 10, 2, 0x2050C0);
+        gfx_thick_line(x + 15, y + 10, x + 20, y + 26, 2, 0x2050C0);
+        gfx_hline(x + 12, y + 20, 7, 0x2050C0);
+        break;
+    case ICON_PICTURES:             /* a framed landscape */
+        gfx_fill(x + 3, y + 6, 26, 20, 0x8EC8F0);
+        gfx_rect(x + 2, y + 5, 28, 22, 0x6A5030);
+        gfx_fill_circle(x + 22, y + 11, 3, 0xF8E040);
+        for (int i = 0; i < 12; i++)
+            gfx_vline(x + 4 + 2 * i, y + 26 - (i < 6 ? i : 12 - i) * 2 - 2, (i < 6 ? i : 12 - i) * 2 + 2, 0x3C9A40);
+        break;
+    case ICON_MUSIC:                /* a note */
+        gfx_fill_circle(x + 10, y + 24, 5, 0x3060C0);
+        gfx_fill_circle(x + 23, y + 21, 5, 0x3060C0);
+        gfx_fill(x + 13, y + 6, 3, 18, 0x3060C0);
+        gfx_fill(x + 26, y + 4, 3, 17, 0x3060C0);
+        gfx_thick_line(x + 14, y + 7, x + 27, y + 4, 3, 0x3060C0);
+        break;
+    case ICON_GAMES:                /* a game pad */
+        gfx_fill_circle(x + 9, y + 18, 7, 0x404650);
+        gfx_fill_circle(x + 23, y + 18, 7, 0x404650);
+        gfx_fill(x + 9, y + 11, 14, 14, 0x404650);
+        gfx_fill(x + 6, y + 17, 7, 2, COL_WHITE);
+        gfx_fill(x + 8, y + 15, 2, 6, COL_WHITE);
+        gfx_fill_circle(x + 23, y + 16, 2, 0xE04040);
+        gfx_fill_circle(x + 26, y + 20, 2, 0x40B040);
+        break;
     default:
         mini_window(x + 2, y + 5, 28, 22, COL_NAVY);
         break;

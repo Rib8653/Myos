@@ -14,6 +14,7 @@ static frame_t *saved;
 static uint32_t slice_start, slice_len;
 static bool running;
 static char fault[160];
+static uint64_t fault_pc;
 
 #define BLOCK       0x1
 #define TABLE       0x3
@@ -75,6 +76,7 @@ void arch_frame_init(void *frame, uintptr_t entry, uintptr_t sp, uint64_t a0, ui
 }
 
 void arch_frame_set_result(void *frame, uint64_t value) { ((frame_t *)frame)->x[0] = value; }
+void arch_frame_set_reg(void *frame, int reg, uint64_t value) { if (reg >= 0 && reg <= 30) ((frame_t *)frame)->x[reg] = value; }
 
 static void flush_tlb(void) { __asm__ volatile("dsb ish; tlbi vmalle1; dsb ish; isb" ::: "memory"); }
 
@@ -106,6 +108,7 @@ void arch_sync_icache(void *p, size_t n)
 }
 
 const char *arch_user_fault(void) { return fault; }
+uint64_t arch_user_fault_pc(void) { return fault_pc; }
 
 static void leave(frame_t *f, int reason)
 {
@@ -150,6 +153,7 @@ void user_exception(frame_t *f)
         return;
     }
     uint64_t pc = f->elr - RIBOS_USER_BASE, addr = f->far;
+    fault_pc = f->elr;
     ksnprintf(fault, sizeof fault, "The program stopped at %s (offset %lx, address %lx, code %x).", what(ec),
               (unsigned long)pc, (unsigned long)addr, (unsigned)ec);
     leave(f, USER_FAULT);

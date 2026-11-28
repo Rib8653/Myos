@@ -177,7 +177,9 @@ enum {
     ICON_FOLDER, ICON_FOLDER_OPEN, ICON_PROGRAMS, ICON_DOCUMENTS, ICON_DRIVE,
     ICON_CDROM, ICON_HELP, ICON_FIND, ICON_RUN, ICON_SHUTDOWN, ICON_SETTINGS,
     ICON_NETHOOD, ICON_TASKBAR, ICON_APP, ICON_INFO, ICON_QUESTION,
-    ICON_WARNING, ICON_ERROR, ICON_LOGO, ICON_KEY, ICON_POWER, ICON_USERS, ICON_SETUP, ICON_COUNT
+    ICON_WARNING, ICON_ERROR, ICON_LOGO, ICON_KEY, ICON_POWER, ICON_USERS, ICON_SETUP,
+    ICON_EXE, ICON_IE, ICON_STICKY, ICON_SNIP, ICON_GADGETS, ICON_WORDPAD, ICON_DLL, ICON_PICTURES, ICON_MUSIC,
+    ICON_GAMES, ICON_COUNT
 };
 void icon_draw(int id, int x, int y);           /* 32x32 */
 void icon_draw_small(int id, int x, int y);     /* 16x16 */
@@ -268,6 +270,7 @@ struct window {
     bool (*on_close)(window_t *w);                       /* false keeps it open */
     void (*on_destroy)(window_t *w);
     bool  dead;                 /* closed, freed at the end of the event loop */
+    bool  want_moves;           /* on_mouse gets EV_MOVE with no button down too */
 };
 
 void      wm_init(void);
@@ -296,6 +299,8 @@ void      wm_minimize_all(void);
 void      wm_popup_menu(window_t *w, const menu_t *m, int x, int y);
 void      wm_message(const char *title, const char *text);
 void      wm_message_icon(const char *title, const char *text, int icon);
+void      wm_msgbox(const char *title, const char *text, int icon, int n, const char *const *labels,
+                    const int *ids, void (*cb)(void *ctx, int id), void *ctx);
 void      wm_confirm(const char *title, const char *text, void (*cb)(void *ctx, bool ok), void *ctx);
 void      wm_prompt(const char *title, const char *label, const char *initial,
                     void (*cb)(void *ctx, bool ok, const char *text), void *ctx);
@@ -315,6 +320,10 @@ extern uint32_t idle_ms;                                /* for Task Manager */
 /* a balloon from the notification area; clicking it calls on_click */
 void      wm_balloon(const char *title, const char *text, void (*on_click)(void));
 void      wm_log_off(void);
+void      wm_pointer(int *x, int *y);
+void      wm_frame_extents(bool resizable, int *l, int *t, int *r, int *b);
+void      clipboard_set(const char *s, int n);          /* text */
+const char *clipboard_get(int *n);
 void      wm_turn_off_dialog(void);                     /* the XP look's Turn Off Computer */
 void      wm_log_off_dialog(void);
 

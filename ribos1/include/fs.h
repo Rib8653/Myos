@@ -4,7 +4,7 @@
 #pragma once
 #include "kernel.h"
 
-#define FS_MAX_FILES 256
+#define FS_MAX_FILES 512
 #define FS_PATH_MAX  128             /* a whole path */
 #define FS_NAME_MAX  63              /* one part of it */
 #define FS_TRASH     "$Trash"        /* deleted items wait here */
