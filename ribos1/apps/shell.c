@@ -62,7 +62,7 @@ static char sample_names[MAX_SAMPLES][FS_NAME_MAX + 1];
 static int nsamples;
 static menu_item_t sample_items[MAX_SAMPLES];
 static menu_t samples_menu = { "", sample_items, 0 };
-static menu_item_t xp_access_items[16], xp_games_items[3], xp_all_items[16], xp_items[32];
+static menu_item_t xp_access_items[16], xp_games_items[3], xp_all_items[16], xp_items[48];
 static menu_t xp_access_menu = { "", xp_access_items, 16 };
 static menu_t xp_games_menu = { "", xp_games_items, 3 };
 static menu_t xp_all_menu = { "", xp_all_items, 0 };
@@ -86,6 +86,8 @@ static int add_samples(const char *dir, menu_item_t *items, int icon)
         size_t len = MIN((size_t)(dot - base), (size_t)FS_NAME_MAX);
         memcpy(sample_names[nsamples], base, len);
         sample_names[nsamples][len] = 0;
+        if (strstr(dir, "(x64)"))           /* the same programs built for x64 */
+            strlcat(sample_names[nsamples], " (x64)", sizeof sample_names[nsamples]);
         items[count++] = (menu_item_t){ sample_names[nsamples], CMD_START_PROG + nsamples, NULL, icon, 0 };
         nsamples++;
     }
@@ -99,6 +101,8 @@ static void load_samples(void)
     nsamples = 0;
     samples_menu.count = add_samples(PROGRAMS_DIR, sample_items, ICON_APP);
     winsamples_menu.count = add_samples(WIN_PROGRAMS_DIR, winsample_items, ICON_EXE);
+    static menu_item_t system_items[MAX_SAMPLES];   /* winver, systeminfo: found by searching */
+    add_samples("Windows/System32", system_items, ICON_EXE);
     win64samples_menu.count = add_samples(WIN64_PROGRAMS_DIR, win64sample_items, ICON_EXE);
 }
 
@@ -196,6 +200,12 @@ static bool matches(const char *text, const char *q)
     return false;
 }
 
+static const menu_item_t ten_power_items[] = {
+    { "Sign out", CMD_START_LOGOFF, NULL, ICON_KEY, 0 },
+    { "Shut down", CMD_START_SHUTDOWN, NULL, ICON_POWER, 0 },
+};
+static const menu_t ten_power_menu = MENU("", ten_power_items);
+
 static void aero_fill_menu(const char *q)
 {
     load_samples();
@@ -252,8 +262,56 @@ static void aero_fill_menu(const char *q)
     xp_menu.count = n;
 }
 
+/* RibOS 10: a list of programs, tiles in two groups, and a rail of places
+ * down the left edge; typing shows what matches instead */
+static void ten_fill_menu(const char *q)
+{
+    aero_fill_menu(q);
+    int n = 0;
+    menu_item_t keep[48];
+    int nk = 0;
+    for (int i = 0; i < xp_menu.count; i++)        /* the list part of the Aero menu */
+        if (!(xp_items[i].flags & (MI_RIGHT | MI_FOOTER | MI_ALLPROG)) && strcmp(xp_items[i].label, "-"))
+            keep[nk++] = xp_items[i];
+    if (!q || !*q) {
+        nk = 0;
+        static const char *const list[] = { "EXPLORER.EXE", "TERMINAL.EXE", "IEXPLORE.EXE", "NOTEPAD.EXE",
+                                            "WORDPAD.EXE", "PAINT.EXE", "CALC.EXE", "SNIP.EXE", "TASKMGR.EXE" };
+        for (unsigned k = 0; k < ARRAY_SIZE(list); k++)
+            nk = add_app(keep, nk, list[k], NULL);
+    }
+    for (int i = 0; i < nk; i++)
+        xp_items[n++] = keep[i];
+    xp_items[n++] = (menu_item_t){ "All apps", 0, &xp_all_menu, ICON_PROGRAMS, MI_ALLPROG };
+    if (!q || !*q) {
+        static const struct { const char *group, *files[6]; } groups[2] = {
+            { "Get things done", { "IEXPLORE.EXE", "EXPLORER.EXE", "WORDPAD.EXE", "STICKY.EXE", "CALC.EXE", "CONTROL.EXE" } },
+            { "Play and explore", { "PATIENCE.EXE", "MINES.EXE", "REVERSI.EXE", "PAINT.EXE", "HELP.EXE", "GADGETS.EXE" } },
+        };
+        for (int g = 0; g < 2; g++) {
+            xp_items[n++] = (menu_item_t){ groups[g].group, 0, NULL, ICON_NONE, MI_GROUP | MI_DISABLED };
+            for (int k = 0; k < 6; k++) {
+                int before = n;
+                n = add_app(xp_items, n, groups[g].files[k], NULL);
+                if (n > before)
+                    xp_items[n - 1].flags |= MI_TILE;
+            }
+        }
+    }
+    xp_items[n++] = (menu_item_t){ current_user_name(), CMD_START_USER, NULL, ICON_USERS, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Documents", CMD_START_DOCS, NULL, ICON_DOCUMENTS, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Pictures", CMD_START_PICTURES, NULL, ICON_PICTURES, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Settings", CMD_START_CONTROL, NULL, ICON_CONTROL, MI_RIGHT };
+    xp_items[n++] = (menu_item_t){ "Power", 0, &ten_power_menu, ICON_POWER, MI_FOOTER };
+    xp_menu.count = n;
+}
+
 const menu_t *shell_start_search(const char *q)
 {
+    if (theme.ten) {
+        ten_fill_menu(q);
+        return &xp_menu;
+    }
     aero_fill_menu(q);
     return &xp_menu;
 }
@@ -285,7 +343,10 @@ const menu_t *shell_start_menu(void)
     if (theme.aero) {
         xp_start_menu();                    /* for All Programs and its submenus */
         start_search_clear();
-        aero_fill_menu("");
+        if (theme.ten)
+            ten_fill_menu("");
+        else
+            aero_fill_menu("");
         return &xp_menu;
     }
     if (theme.xp)

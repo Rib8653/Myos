@@ -149,6 +149,10 @@ typedef struct theme {
     uint32_t glass, glass_in;               /* frame tint: active, inactive */
     int glass_alpha, glass_alpha_in;        /* how much of the tint, /256 */
     uint32_t bar_glass;                     /* the taskbar's tint */
+    /* the RibOS 10 look: flat (aero is also set, for Snap, Peek and search) */
+    bool ten;
+    uint32_t accent;                        /* Start, selections, taskbar underlines */
+    uint32_t bar, bar_text, bar_hover;      /* the taskbar and Start menu */
 } theme_t;
 int wm_title_h(void);                       /* depend on the look */
 int wm_taskbar_h(void);
@@ -161,6 +165,7 @@ int         theme_index(void);
 const char *theme_name(int index);
 bool        theme_is_xp(int index);
 bool        theme_is_aero(int index);
+bool        theme_is_ten(int index);
 void        theme_make(int index, theme_t *out);       /* for previews */
 uint32_t    color_mix(uint32_t a, uint32_t b, int t);   /* t/256 of the way from a to b */
 
@@ -176,6 +181,7 @@ int  wallpaper_index(void);
 void paint_clouds(uint32_t *buf, int w, int h, int stride);
 void paint_seven(uint32_t *buf, int w, int h);     /* the RibOS 7 wallpaper */
 void paint_seven_ex(uint32_t *buf, int w, int h, bool logo);
+void paint_ten(uint32_t *buf, int w, int h);           /* the RibOS 10 wallpaper */
 void desktop_fill(int x, int y, int w, int h);      /* wallpaper, or colour + pattern */
 void desktop_preview(int x, int y, int w, int h, int wallpaper, int pattern);
 
@@ -254,7 +260,9 @@ enum { EV_DOWN, EV_UP, EV_MOVE, EV_DBLCLICK };
 /* a menu item; label "-" is a separator, a tab separates the shortcut */
 enum { MI_CHECKED = 1, MI_DISABLED = 2, MI_RADIO = 4, MI_DEFAULT = 8,
        /* where items go in the XP Start menu */
-       MI_PINNED = 0x100, MI_RIGHT = 0x200, MI_FOOTER = 0x400, MI_ALLPROG = 0x800 };
+       MI_PINNED = 0x100, MI_RIGHT = 0x200, MI_FOOTER = 0x400, MI_ALLPROG = 0x800,
+       /* the RibOS 10 Start menu: a tile, and the heading of a group of tiles */
+       MI_TILE = 0x1000, MI_GROUP = 0x2000 };
 typedef struct menu_item {
     const char *label;
     int cmd;

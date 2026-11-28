@@ -46,6 +46,10 @@ static int column_h(const menu_t *m, bool right)
     return h;
 }
 
+static void st_size(int *w, int *h);
+static void st_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h);
+static int st_hit(const menu_t *m, int px, int py);
+static void st_draw(const menu_t *m, int px, int py, int hover);
 static void sa_size(int *w, int *h);
 static void sa_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h);
 static int sa_hit(const menu_t *m, int px, int py);
@@ -53,6 +57,10 @@ static void sa_draw(const menu_t *m, int px, int py, int hover);
 
 void startxp_size(const menu_t *m, int *w, int *h)
 {
+    if (theme.ten) {
+        st_size(w, h);
+        return;
+    }
     if (theme.aero) {
         sa_size(w, h);
         return;
@@ -64,6 +72,10 @@ void startxp_size(const menu_t *m, int *w, int *h)
 /* where item i is, relative to the menu's top-left corner */
 void startxp_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h)
 {
+    if (theme.ten) {
+        st_item_rect(m, i, x, y, w, h);
+        return;
+    }
     if (theme.aero) {
         sa_item_rect(m, i, x, y, w, h);
         return;
@@ -112,6 +124,8 @@ void startxp_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h)
 
 int startxp_hit(const menu_t *m, int px, int py)
 {
+    if (theme.ten)
+        return st_hit(m, px, py);
     if (theme.aero)
         return sa_hit(m, px, py);
     for (int i = 0; i < m->count; i++) {
@@ -201,6 +215,10 @@ static void all_programs_arrow(int x, int y)
 
 void startxp_draw(const menu_t *m, int px, int py, int hover)
 {
+    if (theme.ten) {
+        st_draw(m, px, py, hover);
+        return;
+    }
     if (theme.aero) {
         sa_draw(m, px, py, hover);
         return;
@@ -493,4 +511,187 @@ void start_search_clear(void)
 {
     qlen = 0;
     query[0] = 0;
+}
+
+/* ---- the RibOS 10 Start menu ------------------------------------------------------------
+ * A rail of icons down the left (the user, Documents, Pictures, Settings and
+ * Power), the list of programs with All apps, and tiles in groups on the
+ * right. While typing in the taskbar's search box, the list shows matches and
+ * the tiles go. */
+
+#define ST_RAIL  48
+#define ST_LIST  250
+#define ST_TILE  96
+#define ST_GAP   4
+#define ST_ROW   36
+#define ST_GROUP 30
+
+static int st_tiles_w(void) { return 3 * ST_TILE + 2 * ST_GAP + 32; }
+static int st_h(void) { return MIN(560, scr_h - TASKBAR_H); }
+static bool st_dark(void) { return theme.bar_text == COL_WHITE; }
+
+static void st_size(int *w, int *h)
+{
+    *w = ST_RAIL + ST_LIST + (start_query()[0] ? 0 : st_tiles_w());
+    *h = st_h();
+}
+
+static void st_item_rect(const menu_t *m, int i, int *x, int *y, int *w, int *h)
+{
+    const menu_item_t *it = &m->items[i];
+    if (it->flags & (MI_RIGHT | MI_FOOTER)) {        /* the rail, from the bottom up */
+        int below = 0;
+        for (int j = i + 1; j < m->count; j++)
+            below += (m->items[j].flags & (MI_RIGHT | MI_FOOTER)) != 0;
+        *x = 0;
+        *w = ST_RAIL;
+        *h = 44;
+        *y = st_h() - 4 - (below + 1) * 44;
+        return;
+    }
+    if (it->flags & (MI_TILE | MI_GROUP)) {
+        int tx = ST_RAIL + ST_LIST + 16, yy = 12, col = 0;
+        for (int j = 0; j <= i; j++) {
+            const menu_item_t *o = &m->items[j];
+            if (o->flags & MI_GROUP) {
+                if (col)
+                    yy += ST_TILE + ST_GAP;
+                if (j == i) {
+                    *x = tx;
+                    *y = yy;
+                    *w = st_tiles_w() - 32;
+                    *h = ST_GROUP;
+                    return;
+                }
+                yy += ST_GROUP + 8;
+                col = 0;
+            } else if (o->flags & MI_TILE) {
+                if (j == i) {
+                    *x = tx + col * (ST_TILE + ST_GAP);
+                    *y = yy;
+                    *w = *h = ST_TILE;
+                    return;
+                }
+                if (++col == 3) {
+                    col = 0;
+                    yy += ST_TILE + ST_GAP;
+                }
+            }
+        }
+    }
+    int yy = 12;
+    if (start_query()[0])
+        yy += 30;                                   /* "Best match" */
+    for (int j = 0; j < i; j++) {
+        const menu_item_t *o = &m->items[j];
+        if (!(o->flags & (MI_RIGHT | MI_FOOTER | MI_TILE | MI_GROUP)))
+            yy += ST_ROW;
+    }
+    *x = ST_RAIL;
+    *y = yy;
+    *w = ST_LIST;
+    *h = ST_ROW;
+}
+
+static int st_hit(const menu_t *m, int px, int py)
+{
+    for (int i = 0; i < m->count; i++) {
+        if (m->items[i].flags & (MI_DISABLED | MI_GROUP))
+            continue;
+        if (start_query()[0] && (m->items[i].flags & MI_TILE))
+            continue;
+        int x, y, w, h;
+        st_item_rect(m, i, &x, &y, &w, &h);
+        if (px >= x && px < x + w && py >= y && py < y + h)
+            return i;
+    }
+    return -1;
+}
+
+/* tiles take colours from the accent, a little different each */
+static uint32_t tile_color(int i)
+{
+    static const int shade[6] = { 0, 30, -30, 15, -15, 45 };
+    int s = shade[i % 6];
+    return s >= 0 ? color_mix(theme.accent, COL_WHITE, s) : color_mix(theme.accent, COL_BLACK, -s);
+}
+
+static void st_draw(const menu_t *m, int px, int py, int hover)
+{
+    int w, h;
+    st_size(&w, &h);
+    bool dark = st_dark();
+    uint32_t bg = dark ? 0x1F1F1F : 0xE6E6E6, fg = dark ? COL_WHITE : COL_BLACK;
+    uint32_t rail = dark ? 0x171717 : 0xDADADA, hot_bg = dark ? 0x3A3A3A : 0xC8C8C8;
+    gfx_shadow(px, py, w, h, 10, 140);
+    gfx_fill(px, py, w, h, bg);
+    gfx_fill(px, py, ST_RAIL, h, rail);
+    /* the rail's menu glyph at the top */
+    for (int k = 0; k < 3; k++)
+        gfx_hline(px + 16, py + 18 + k * 5, 16, fg);
+    if (start_query()[0])
+        gfx_text_bold(px + ST_RAIL + 12, py + 18, "Best match", fg);
+
+    int tile_no = 0;
+    for (int i = 0; i < m->count; i++) {
+        const menu_item_t *it = &m->items[i];
+        if (start_query()[0] && (it->flags & (MI_TILE | MI_GROUP)))
+            continue;
+        int x, y, iw, ih;
+        st_item_rect(m, i, &x, &y, &iw, &ih);
+        x += px;
+        y += py;
+        bool hot = i == hover;
+        char a[64], b[64];
+        split(it->label, a, b);
+        if (it->flags & MI_GROUP) {
+            gfx_text(x + 2, y + (ih - FONT_H) / 2 + 4, a, fg, COL_NONE);
+            continue;
+        }
+        if (it->flags & MI_TILE) {
+            uint32_t c = tile_color(tile_no++);
+            gfx_fill(x, y, iw, ih, hot ? color_mix(c, COL_WHITE, 40) : c);
+            if (hot)
+                gfx_rect(x, y, iw, ih, color_mix(c, COL_WHITE, 140));
+            icon_draw(it->icon, x + (iw - 32) / 2, y + (ih - 32) / 2 - 8);
+            gfx_set_view(x + 6, y + ih - FONT_H - 6, iw - 12, FONT_H);
+            gfx_text_ellipsis(0, 0, iw - 12, a, false, COL_WHITE);
+            gfx_reset_view();
+            continue;
+        }
+        if (it->flags & (MI_RIGHT | MI_FOOTER)) {
+            if (hot)
+                gfx_fill(x, y, iw, ih, hot_bg);
+            icon_draw_small(it->icon, x + (iw - 16) / 2, y + (ih - 16) / 2);
+            continue;
+        }
+        if (hot && !(it->flags & MI_DISABLED))
+            gfx_fill(x, y, iw, ih, hot_bg);
+        if (it->flags & MI_DISABLED) {
+            gfx_text(x + 12, y + (ih - FONT_H) / 2, a, dark ? 0xA0A0A0 : 0x606060, COL_NONE);
+            continue;
+        }
+        if (it->flags & MI_ALLPROG) {
+            gfx_fill(x + 8, y + 4, 28, 28, theme.accent);
+            icon_draw_small(it->icon, x + 14, y + 10);
+            gfx_text(x + 46, y + (ih - FONT_H) / 2, a, fg, COL_NONE);
+            ui_arrow(x + iw - 14, y + ih / 2 - 1, 3, fg);
+            continue;
+        }
+        gfx_fill(x + 8, y + 4, 28, 28, theme.accent);      /* each program on a small square */
+        if (it->icon != ICON_NONE)
+            icon_draw_small(it->icon, x + 14, y + 10);
+        gfx_text(x + 46, y + (ih - FONT_H) / 2, a, fg, COL_NONE);
+        if (it->sub)
+            ui_arrow(x + iw - 14, y + ih / 2 - 1, 3, fg);
+    }
+    /* a label for the rail item under the pointer */
+    if (hover >= 0 && (m->items[hover].flags & (MI_RIGHT | MI_FOOTER))) {
+        int x, y, iw, ih;
+        st_item_rect(m, hover, &x, &y, &iw, &ih);
+        const char *label = m->items[hover].label;
+        int lw = gfx_text_width(label) + 16;
+        gfx_fill(px + ST_RAIL, py + y + 8, lw, ih - 16, hot_bg);
+        gfx_text(px + ST_RAIL + 8, py + y + (ih - FONT_H) / 2, label, fg, COL_NONE);
+    }
 }

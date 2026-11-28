@@ -373,6 +373,7 @@ void menu_key(int key)
     if (npop == 1 && p->xpstart && theme.aero && start_search_key(key)) {
         /* the search box: the menu was rebuilt; select the first match */
         p->hover = -1;
+        startxp_size(p->m, &p->w, &p->h);   /* RibOS 10's tiles go while searching */
         if (start_query()[0])
             for (int i = 0; i < p->m->count; i++)
                 if (!(p->m->items[i].flags & (MI_RIGHT | MI_FOOTER | MI_ALLPROG | MI_DISABLED)) && !is_sep(&p->m->items[i])) {
@@ -480,8 +481,12 @@ static void draw_popup(int level)
         startxp_draw(p->m, p->x, p->y, p->hover);
         return;
     }
+    if (theme.ten)
+        gfx_shadow(p->x, p->y, p->w, p->h, 6, 90);
     gfx_fill(p->x, p->y, p->w, p->h, theme.menu);
-    if (theme.xp) {
+    if (theme.ten) {
+        gfx_rect(p->x, p->y, p->w, p->h, 0xCCCCCC);
+    } else if (theme.xp) {
         gfx_rect(p->x, p->y, p->w, p->h, 0xACA899);
         gfx_vline(p->x + p->w, p->y + 3, p->h - 2, 0xB0B0B0);
         gfx_hline(p->x + 3, p->y + p->h, p->w - 2, 0xB0B0B0);
@@ -505,9 +510,9 @@ static void draw_popup(int level)
         }
         int flags = item_flags(it);
         bool hot = i == p->hover, off = flags & MI_DISABLED;
-        uint32_t fg = hot ? theme.highlight_text : theme.menu_text;
+        uint32_t fg = hot && !theme.ten ? theme.highlight_text : theme.menu_text;
         if (hot)
-            gfx_fill(left, y, right - left, h, theme.highlight);
+            gfx_fill(left, y, right - left, h, theme.ten ? 0x91C9F7 : theme.highlight);
         if (p->start) {
             icon_draw(it->icon, left + 4, y + (h - 32) / 2);
         } else if (icons && it->icon != ICON_NONE) {

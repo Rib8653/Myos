@@ -8,8 +8,9 @@ extern const menu_t bar_menu_ref;
 static void build_items(void);
 static int aero_x0(void);
 
-#define START_W  (theme.aero ? 54 : theme.xp ? 100 : 56)
-#define AB_W     56                     /* the Aero look: a program's button */
+#define START_W  (theme.ten ? 48 : theme.aero ? 54 : theme.xp ? 100 : 56)
+#define AB_W     (theme.ten ? 48 : 56)  /* the Aero look: a program's button */
+#define SEARCH_W (theme.ten && scr_w >= 700 ? 240 : 0)  /* RibOS 10's search box */
 #define BTN_GAP  3
 #define MAX_BTNS 32
 
@@ -266,8 +267,8 @@ static void build_items(void)
     }
 }
 
-static int aero_tray_w(void) { return 22 + (net_if ? 24 : 0) + (taskbar_clock ? 74 : 0) + SHOWDESK_W; }
-static int aero_x0(void) { return START_W + 6; }
+static int aero_tray_w(void) { return 22 + (net_if ? 24 : 0) + (taskbar_clock ? 74 : 0) + (theme.ten ? 6 : SHOWDESK_W); }
+static int aero_x0(void) { return theme.ten ? START_W + SEARCH_W : START_W + 6; }
 
 static int aero_item_at(int x, int y)
 {
@@ -279,7 +280,7 @@ static int aero_item_at(int x, int y)
     return i;
 }
 
-static bool on_showdesk(int x, int y) { return y >= bar_y() && x >= scr_w - SHOWDESK_W; }
+static bool on_showdesk(int x, int y) { return y >= bar_y() && x >= scr_w - (theme.ten ? 6 : SHOWDESK_W); }
 
 bool wm_peeking(void) { return peeking && theme.aero; }
 
@@ -320,9 +321,14 @@ static void aero_thumb(void)
     int tw = 180, th = MAX(40, MIN(130, tw * w->h / MAX(w->w, 1)));
     int pw = tw + 16, ph = th + 36;
     int x = CLAMP(aero_x0() + thumb_item * AB_W + AB_W / 2 - pw / 2, 4, scr_w - pw - 4), y = bar_y() - ph - 6;
-    gfx_glass_round(x, y, pw, ph, theme.bar_glass, 150, 5, 5);
-    gfx_round_outline_alpha(x, y, pw, ph, 5, COL_BLACK, 200);
-    gfx_round_outline_alpha(x + 1, y + 1, pw - 2, ph - 2, 4, COL_WHITE, 70);
+    if (theme.ten) {
+        gfx_shadow(x, y, pw, ph, 8, 120);
+        gfx_fill(x, y, pw, ph, 0x2B2B2B);
+    } else {
+        gfx_glass_round(x, y, pw, ph, theme.bar_glass, 150, 5, 5);
+        gfx_round_outline_alpha(x, y, pw, ph, 5, COL_BLACK, 200);
+        gfx_round_outline_alpha(x + 1, y + 1, pw - 2, ph - 2, 4, COL_WHITE, 70);
+    }
     icon_draw_small(w->icon, x + 8, y + 6);
     gfx_set_view(x + 28, y + 6, pw - 36, FONT_H);
     gfx_text_ellipsis(0, 0, pw - 36, w->title, false, COL_WHITE);
@@ -409,9 +415,105 @@ static void aero_taskbar(void)
     aero_thumb();
 }
 
+/* RibOS's mark in flat white: a rib cage of four bars, for the Start button */
+static void ten_logo(int x, int y, uint32_t c)
+{
+    gfx_fill(x, y, 3, 16, c);
+    gfx_fill(x + 4, y, 12, 3, c);
+    gfx_fill(x + 4, y + 4, 9, 3, c);
+    gfx_fill(x + 4, y + 9, 9, 3, c);
+    gfx_fill(x + 4, y + 13, 12, 3, c);
+}
+
+/* the RibOS 10 taskbar: flat and dark, with a search box and an accent
+ * line under each running program */
+static void ten_taskbar(void)
+{
+    int y0 = bar_y(), h = TASKBAR_H;
+    build_items();
+    gfx_fill(0, y0, scr_w, h, theme.bar);
+    uint32_t fg = theme.bar_text, hover_bg = theme.bar_hover;
+
+    bool start_hover = ptr_y >= y0 && ptr_x < START_W && !menu_is_open();
+    if (start_hover || menu_start_is_open())
+        gfx_fill(0, y0, START_W, h, hover_bg);
+    ten_logo((START_W - 16) / 2, y0 + (h - 16) / 2, start_hover ? color_mix(theme.accent, COL_WHITE, 90) : fg);
+
+    if (SEARCH_W) {
+        bool dark_bar = theme.bar_text == COL_WHITE;
+        int sx = START_W, sw = SEARCH_W;
+        bool sh = ptr_y >= y0 && ptr_x >= sx && ptr_x < sx + sw && !menu_is_open();
+        gfx_fill(sx, y0, sw, h, dark_bar ? (sh ? 0xFFFFFF : 0xF3F3F3) : (sh ? 0xFFFFFF : 0xFAFAFA));
+        gfx_rect(sx, y0, sw, h, dark_bar ? 0x101010 : 0xC8C8C8);
+        int gx = sx + 14, gy = y0 + h / 2 - 6;      /* a magnifying glass */
+        gfx_round_outline_alpha(gx, gy, 10, 10, 5, 0x333333, 255);
+        gfx_line(gx + 8, gy + 8, gx + 12, gy + 12, 0x333333);
+        const char *q = menu_start_is_open() ? start_query() : "";
+        if (q[0]) {
+            gfx_text(sx + 36, y0 + (h - FONT_H) / 2, q, COL_BLACK, COL_NONE);
+            gfx_vline(sx + 37 + gfx_text_width(q), y0 + (h - FONT_H) / 2, FONT_H, COL_BLACK);
+        } else {
+            gfx_text(sx + 36, y0 + (h - FONT_H) / 2, "Type here to search", 0x666666, COL_NONE);
+        }
+    }
+
+    window_t *focus = wm_focused();
+    int limit = scr_w - aero_tray_w();
+    for (int i = 0; i < nitems; i++) {
+        tb_item_t *it = &items[i];
+        int x = aero_x0() + i * AB_W;
+        if (x + AB_W > limit)
+            break;
+        bool running = it->count > 0, active = running && it->w == focus && !focus->minimized;
+        bool hover = aero_item_at(ptr_x, ptr_y) == i;
+        if (active)
+            gfx_fill(x, y0, AB_W, h, color_mix(theme.bar, fg, hover ? 70 : 50));
+        else if (hover)
+            gfx_fill(x, y0, AB_W, h, hover_bg);
+        uint32_t line = color_mix(theme.accent, COL_WHITE, 110);
+        if (active || (running && hover))
+            gfx_fill(x, y0 + h - 2, AB_W, 2, line);
+        else if (running)
+            gfx_fill(x + 6, y0 + h - 2, AB_W - 12, 2, line);
+        if (it->count > 1)                          /* more than one window: a second line */
+            gfx_fill(x + AB_W - 3, y0 + 4, 1, h - 10, color_mix(theme.bar, fg, 80));
+        int icon = it->app ? it->app->icon : it->w->icon;
+        icon_draw(icon, x + (AB_W - 32) / 2, y0 + (h - 32) / 2);
+    }
+
+    /* the notification area */
+    int tx = scr_w - aero_tray_w();
+    int ix = tx + 10;
+    ui_arrow(tx + 2, y0 + h / 2 - 1, 0, fg);
+    ix += 6;
+    if (net_if) {
+        icon_draw_small(ICON_NETHOOD, ix, y0 + (h - 16) / 2);
+        if (!net_up())
+            gfx_line(ix + 1, y0 + (h - 16) / 2 + 14, ix + 14, y0 + (h - 16) / 2 + 1, COL_RED);
+        ix += 24;
+    }
+    if (taskbar_clock) {
+        char t[16], d[16];
+        clock_text(t, sizeof t);
+        rtc_time_t now;
+        local_time(&now);
+        ksnprintf(d, sizeof d, "%d/%d/%04d", now.month, now.day, now.year);
+        int cx = ix + 36;
+        gfx_text(cx - gfx_text_width(t) / 2, y0 + 4, t, fg, COL_NONE);
+        gfx_text(cx - gfx_text_width(d) / 2, y0 + 20, d, fg, COL_NONE);
+    }
+    /* Show desktop: a thin strip at the far right */
+    int sx = scr_w - 5;
+    gfx_vline(sx - 1, y0 + 4, h - 8, color_mix(theme.bar, fg, 90));
+    if (on_showdesk(ptr_x, ptr_y) || peeking)
+        gfx_fill(sx, y0, 5, h, hover_bg);
+
+    aero_thumb();
+}
+
 static void aero_press(bool right)
 {
-    if (ptr_x < START_W) {
+    if (ptr_x < START_W + SEARCH_W) {       /* the search box opens Start, ready to type */
         start_menu_open();
         return;
     }
@@ -516,6 +618,10 @@ void taskbar_draw(void)
 {
     sync_order();
     gfx_reset_view();
+    if (theme.ten) {
+        ten_taskbar();
+        return;
+    }
     if (theme.aero) {
         aero_taskbar();
         return;

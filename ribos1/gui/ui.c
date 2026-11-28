@@ -33,6 +33,13 @@ void ui_round_outline(int x, int y, int w, int h, uint32_t c)
 
 static void xp_button_face(int x, int y, int w, int h, bool pressed, bool is_default)
 {
+    if (theme.ten) {                            /* flat grey, outlined in the accent colour when default */
+        gfx_fill(x, y, w, h, pressed ? 0xCCE4F7 : 0xE1E1E1);
+        gfx_rect(x, y, w, h, pressed ? 0x005499 : is_default ? theme.accent : 0xADADAD);
+        if (is_default && !pressed)
+            gfx_rect(x + 1, y + 1, w - 2, h - 2, theme.accent);
+        return;
+    }
     if (pressed) {
         gfx_gradient(x + 1, y + 1, w - 2, h - 2, 0xE3E2DA, 0xF0EFEA);
     } else {
@@ -175,6 +182,11 @@ static void xp_scroll_face(int x, int y, int w, int h)
 
 static void arrow_button(int x, int y, int dir, bool pressed)
 {
+    if (theme.ten) {
+        gfx_fill(x, y, SCROLLBAR_W, SCROLLBAR_W, pressed ? 0x999999 : 0xF0F0F0);
+        arrow(x + SCROLLBAR_W / 2 - 1, y + SCROLLBAR_W / 2 - 1, dir, 0x606060);
+        return;
+    }
     if (theme.xp) {
         xp_scroll_face(x, y, SCROLLBAR_W, SCROLLBAR_W);
         arrow(x + SCROLLBAR_W / 2 - 1, y + SCROLLBAR_W / 2 - 1, dir, 0x4D6185);
@@ -204,7 +216,9 @@ void ui_scrollbar(int x, int y, int h, int total, int visible, int pos)
     if (total > visible && h > 2 * SCROLLBAR_W + 8) {
         int ty, th;
         thumb_geometry(y, h, total, visible, pos, &ty, &th);
-        if (theme.xp) {
+        if (theme.ten) {
+            gfx_fill(x + 1, ty, SCROLLBAR_W - 2, th, 0xCDCDCD);
+        } else if (theme.xp) {
             xp_scroll_face(x, ty, SCROLLBAR_W, th);
             for (int i = -1; i <= 1 && th > 14; i++)
                 gfx_hline(x + 5, ty + th / 2 + i * 2, SCROLLBAR_W - 10, 0x8CA6DA);
@@ -225,7 +239,10 @@ void ui_hscrollbar(int x, int y, int w, int total, int visible, int pos)
     if (total > visible && w > 2 * SCROLLBAR_W + 8) {
         int tx, tl;
         thumb_geometry(x, w, total, visible, pos, &tx, &tl);
-        button_face(tx, y, tl, SCROLLBAR_W, false, false);
+        if (theme.ten)
+            gfx_fill(tx, y + 1, tl, SCROLLBAR_W - 2, 0xCDCDCD);
+        else
+            button_face(tx, y, tl, SCROLLBAR_W, false, false);
     }
 }
 
@@ -284,6 +301,17 @@ void ui_sunken(int x, int y, int w, int h, uint32_t fill)
 
 void ui_checkbox(int x, int y, const char *label, bool checked)
 {
+    if (theme.ten) {                            /* a square, filled with the accent when ticked */
+        gfx_fill(x, y + 2, 13, 13, checked ? theme.accent : COL_WHITE);
+        gfx_rect(x, y + 2, 13, 13, checked ? theme.accent : 0x333333);
+        if (checked)
+            for (int i = 0; i < 7; i++) {
+                int cy = y + 2 + (i < 3 ? 6 + i : 10 - (i - 2));
+                gfx_vline(x + 3 + i, cy - 1, 2, COL_WHITE);
+            }
+        gfx_text(x + 19, y, label, theme.button_text, COL_NONE);
+        return;
+    }
     if (theme.xp) {
         gfx_gradient(x + 1, y + 3, 11, 11, 0xDCDCD7, 0xFFFFFF);
         gfx_rect(x, y + 2, 13, 13, 0x1C5180);
@@ -300,6 +328,14 @@ void ui_checkbox(int x, int y, const char *label, bool checked)
 
 void ui_radio(int x, int y, const char *label, bool checked)
 {
+    if (theme.ten) {
+        gfx_fill_circle(x + 6, y + 9, 6, COL_WHITE);
+        gfx_circle(x + 6, y + 9, 6, checked ? theme.accent : 0x333333);
+        if (checked)
+            gfx_fill_circle(x + 6, y + 9, 3, 0x222222);
+        gfx_text(x + 19, y, label, theme.button_text, COL_NONE);
+        return;
+    }
     if (theme.xp) {
         gfx_fill_circle(x + 6, y + 9, 6, 0xF0F0EA);
         gfx_fill_circle(x + 6, y + 9, 4, COL_WHITE);
@@ -339,12 +375,15 @@ void ui_radio(int x, int y, const char *label, bool checked)
 void ui_groupbox(int x, int y, int w, int h, const char *label)
 {
     if (theme.xp) {
-        ui_round_outline(x, y + 8, w, h - 8, 0xD0D0BF);
+        if (theme.ten)
+            gfx_rect(x, y + 8, w, h - 8, 0xDCDCDC);
+        else
+            ui_round_outline(x, y + 8, w, h - 8, 0xD0D0BF);
         if (label && *label) {
             int lw = gfx_text_width(label);
             uint32_t bg = gfx_get_pixel(x + 4, y + 2);
             gfx_fill(x + 6, y, lw + 6, FONT_H, bg);
-            gfx_text(x + 9, y, label, 0x0046D5, COL_NONE);
+            gfx_text(x + 9, y, label, theme.ten ? COL_BLACK : 0x0046D5, COL_NONE);
         }
         return;
     }

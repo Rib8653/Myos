@@ -1884,19 +1884,6 @@ static void frame_rect(HDC dc, int l, int t, int r, int b, COLORREF c)
     DeleteObject(br);
 }
 
-static COLORREF mix(COLORREF a, COLORREF b, int t)
-{
-    int r = (GetRValue(a) * (256 - t) + GetRValue(b) * t) >> 8;
-    int g = (GetGValue(a) * (256 - t) + GetGValue(b) * t) >> 8;
-    int bl = (GetBValue(a) * (256 - t) + GetBValue(b) * t) >> 8;
-    return RGB(r, g, bl);
-}
-
-static void gradient(HDC dc, int l, int t, int r, int b, COLORREF top, COLORREF bottom)
-{
-    for (int y = t; y < b; y++)
-        fill(dc, l, y, r, y + 1, mix(top, bottom, (y - t) * 256 / (b - t > 1 ? b - t - 1 : 1)));
-}
 
 /* a parent's colours for a control: WM_CTLCOLOR* */
 static HBRUSH ctl_brush(wnd_t *w, HDC dc, UINT msg)
@@ -1967,37 +1954,26 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             else
                 fill(dc, 0, 0, w->w, w->h, w->parent && w->parent->cls->bg ? RGB(0xF0, 0xF0, 0xF0) : RGB(0xF0, 0xF0, 0xF0));
             BOOL down = (w->state & 1) && (w->state & 2), over = (w->state & 2) != 0;
-            COLORREF border = !w->enabled ? RGB(0xAD, 0xB2, 0xB5) : down ? RGB(0x2C, 0x62, 0x8B) :
-                              over ? RGB(0x3C, 0x7F, 0xB1) : (type == BS_DEFPUSHBUTTON || w == focus) ? RGB(0x3C, 0x7F, 0xB1) :
-                              RGB(0x70, 0x70, 0x70);
-            COLORREF t1, t2, b1, b2;
-            if (!w->enabled) t1 = t2 = b1 = b2 = RGB(0xF4, 0xF4, 0xF4);
-            else if (down) t1 = RGB(0xE5, 0xF4, 0xFC), t2 = RGB(0xC4, 0xE5, 0xF6), b1 = RGB(0x98, 0xD1, 0xEF), b2 = RGB(0x68, 0xB3, 0xDB);
-            else if (over) t1 = RGB(0xEA, 0xF6, 0xFD), t2 = RGB(0xD9, 0xF0, 0xFC), b1 = RGB(0xBE, 0xE6, 0xFD), b2 = RGB(0xA7, 0xD9, 0xF5);
-            else t1 = RGB(0xF2, 0xF2, 0xF2), t2 = RGB(0xEB, 0xEB, 0xEB), b1 = RGB(0xDD, 0xDD, 0xDD), b2 = RGB(0xCF, 0xCF, 0xCF);
-            gradient(dc, 2, 2, w->w - 2, w->h / 2, t1, t2);
-            gradient(dc, 2, w->h / 2, w->w - 2, w->h - 2, b1, b2);
-            frame_rect(dc, 1, 1, w->w - 1, w->h - 1, mix(t1, RGB(255, 255, 255), 160));
-            /* a rounded border */
-            fill(dc, 2, 0, w->w - 2, 1, border);
-            fill(dc, 2, w->h - 1, w->w - 2, w->h, border);
-            fill(dc, 0, 2, 1, w->h - 2, border);
-            fill(dc, w->w - 1, 2, w->w, w->h - 2, border);
-            SetPixel(dc, 1, 1, border);
-            SetPixel(dc, w->w - 2, 1, border);
-            SetPixel(dc, 1, w->h - 2, border);
-            SetPixel(dc, w->w - 2, w->h - 2, border);
+            /* Windows 10's flat button: grey, blue when the pointer is on it, an accent border when default */
+            COLORREF face = !w->enabled ? RGB(0xCC, 0xCC, 0xCC) : down ? RGB(0xCC, 0xE4, 0xF7) :
+                            over ? RGB(0xE5, 0xF1, 0xFB) : RGB(0xE1, 0xE1, 0xE1);
+            COLORREF border = !w->enabled ? RGB(0xBF, 0xBF, 0xBF) : down ? RGB(0x00, 0x54, 0x99) :
+                              over || type == BS_DEFPUSHBUTTON || w == focus ? RGB(0x00, 0x78, 0xD7) : RGB(0xAD, 0xAD, 0xAD);
+            fill(dc, 0, 0, w->w, w->h, face);
+            frame_rect(dc, 0, 0, w->w, w->h, border);
+            if ((type == BS_DEFPUSHBUTTON || w == focus) && w->enabled && !down)
+                frame_rect(dc, 1, 1, w->w - 1, w->h - 1, border);
             SetTextColor(dc, text);
             paint_label(dc, w->text, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else if (type == BS_GROUPBOX) {
             if (bg)
                 RibFillRect(dc, &r, bg, FALSE);
-            frame_rect(dc, 0, 7, w->w, w->h, RGB(0xDD, 0xE2, 0xE8));
+            frame_rect(dc, 0, 7, w->w, w->h, RGB(0xDC, 0xDC, 0xDC));
             SIZE sz;
             GetTextExtentPoint32A(dc, w->text, w_strlen(w->text), &sz);
             if (w->text[0]) {
                 fill(dc, 6, 0, 10 + sz.cx, 16, bg ? RGB(0xF0, 0xF0, 0xF0) : RGB(0xF0, 0xF0, 0xF0));
-                SetTextColor(dc, RGB(0x1E, 0x39, 0x8C));
+                SetTextColor(dc, RGB(0, 0, 0));
                 TextOutA(dc, 8, -1, w->text, w_strlen(w->text));
             }
         } else {                            /* check boxes and radio buttons */
@@ -2018,7 +1994,7 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 DeleteObject(pen);
                 DeleteObject(br);
                 if (w->checked) {
-                    HBRUSH dot = CreateSolidBrush(RGB(0x1C, 0x9A, 0x26));
+                    HBRUSH dot = CreateSolidBrush(RGB(0x22, 0x22, 0x22));
                     HPEN np = CreatePen(PS_NULL, 1, 0);
                     op = SelectObject(dc, np);
                     ob = SelectObject(dc, dot);
@@ -2029,10 +2005,11 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     DeleteObject(np);
                 }
             } else {
-                frame_rect(dc, 0, by, 13, by + 13, edge);
-                gradient(dc, 1, by + 1, 12, by + 12, RGB(0xDC, 0xDC, 0xDC), RGB(0xFC, 0xFC, 0xFC));
+                BOOL on = w->checked != 0;
+                fill(dc, 0, by, 13, by + 13, on ? RGB(0x00, 0x78, 0xD7) : RGB(0xFF, 0xFF, 0xFF));
+                frame_rect(dc, 0, by, 13, by + 13, on ? RGB(0x00, 0x78, 0xD7) : (w->state & 2) ? RGB(0x00, 0x78, 0xD7) : RGB(0x33, 0x33, 0x33));
                 if (w->checked == 1) {
-                    HPEN pen = CreatePen(PS_SOLID, 2, RGB(0x1C, 0x4A, 0x8C));
+                    HPEN pen = CreatePen(PS_SOLID, 2, RGB(0xFF, 0xFF, 0xFF));
                     HGDIOBJ op = SelectObject(dc, pen);
                     MoveToEx(dc, 3, by + 6, NULL);
                     LineTo(dc, 5, by + 9);
@@ -2040,7 +2017,7 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                     SelectObject(dc, op);
                     DeleteObject(pen);
                 } else if (w->checked == 2) {
-                    fill(dc, 3, by + 3, 10, by + 10, RGB(0x2C, 0x62, 0x8B));
+                    fill(dc, 3, by + 3, 10, by + 10, RGB(0xFF, 0xFF, 0xFF));
                 }
             }
             RECT tr = { 18, 0, w->w, w->h };

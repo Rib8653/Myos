@@ -21,6 +21,7 @@ static char password[32];
 static bool wrong;
 static uint32_t welcome_until;          /* showing "welcome" after logging on */
 static int arrow_down;
+static bool locked;                     /* RibOS 10: the lock screen, before signing in */
 
 uint32_t password_hash(const char *pw)
 {
@@ -130,6 +131,7 @@ void logon_start(void)
     sel = nusers == 1 ? 0 : -1;
     password[0] = 0;
     wrong = false;
+    locked = theme.ten;
     menu_close();
     tooltip_hide();
     wm_invalidate();
@@ -177,9 +179,184 @@ static void draw_turn_off_button(int x, int y)
     gfx_text_font(&font_large, x + 40, y + 4, "Turn off RibOS", COL_WHITE);
 }
 
+/* ---- RibOS 10: the lock screen, then the sign-in screen ---------------------------------- */
+
+static uint32_t *ten_bg;
+static int ten_bg_w, ten_bg_h;
+
+static void ten_background(int dim)
+{
+    if (!ten_bg || ten_bg_w != scr_w || ten_bg_h != scr_h) {
+        kfree(ten_bg);
+        ten_bg = kmalloc(scr_w * scr_h * 4);
+        ten_bg_w = scr_w;
+        ten_bg_h = scr_h;
+        if (ten_bg)
+            paint_ten(ten_bg, scr_w, scr_h);
+    }
+    if (ten_bg)
+        gfx_blit(0, 0, scr_w, scr_h, ten_bg, scr_w);
+    else
+        gfx_fill(0, 0, scr_w, scr_h, 0x0A3A70);
+    if (dim)
+        gfx_fill_alpha(0, 0, scr_w, scr_h, 0x000814, dim);
+}
+
+static int ten_pic_y(void) { return scr_h / 2 - 170; }
+static void ten_field(int *x, int *y, int *w) { *w = 260; *x = (scr_w - *w) / 2; *y = scr_h / 2 + 10; }
+static void ten_power(int *x, int *y) { *x = scr_w - 56; *y = scr_h - 56; }
+static void ten_user_row(int i, int *x, int *y) { *x = 20; *y = scr_h - 24 - (nusers - i) * 44; }
+
+static void ten_logon_draw(void)
+{
+    if (welcome_until) {
+        ten_background(110);
+        int w = gfx_font_width(&font_huge, "Welcome");
+        gfx_text_font(&font_huge, (scr_w - w) / 2, scr_h / 2 + 20, "Welcome", COL_WHITE);
+        int t = (int)(timer_ms() / 120) % 8;                  /* dots going round */
+        for (int k = 0; k < 5; k++) {
+            int a = (t + k * 3) % 16, cx = scr_w / 2 + (int)(18 * k_cos(a * 0.39)), cy = scr_h / 2 - 20 + (int)(18 * k_sin(a * 0.39));
+            gfx_fill_circle(cx, cy, 2, COL_WHITE);
+        }
+        wm_invalidate();
+        return;
+    }
+    if (locked) {
+        ten_background(0);
+        rtc_time_t t;
+        local_time(&t);
+        char clock[8], date[40];
+        int hr = t.hour % 12;
+        ksnprintf(clock, sizeof clock, "%d:%02d", hr ? hr : 12, t.min);
+        ksnprintf(date, sizeof date, "%s, %s %d", rtc_day_names[t.weekday], rtc_month_names[t.month - 1], t.day);
+        int y = scr_h - 150;
+        /* the clock twice the size of the largest font: each glyph pixel doubled */
+        uint32_t *tmp = kmalloc(320 * 40 * 4);
+        if (tmp) {
+            for (int i = 0; i < 320 * 40; i++)
+                tmp[i] = 0xFF00FF;
+            gfx_offscreen_begin(tmp, 320, 40);
+            gfx_text_font(&font_huge, 0, 0, clock, COL_WHITE);
+            gfx_offscreen_end();
+            for (int j = 0; j < 40; j++)
+                for (int i = 0; i < 320; i++)
+                    if (tmp[j * 320 + i] != 0xFF00FF)
+                        gfx_fill(28 + i * 2, y + j * 2, 2, 2, tmp[j * 320 + i]);
+            kfree(tmp);
+        }
+        gfx_text_font(&font_large, 32, y + 86, date, COL_WHITE);
+        const char *hint = "Press a key or click to sign in";
+        gfx_text(scr_w - 24 - gfx_text_width(hint), scr_h - 30, hint, 0xD0E0F0, COL_NONE);
+        return;
+    }
+    ten_background(120);
+    int u = sel >= 0 ? sel : 0, pic = 120, px = (scr_w - pic) / 2, py = ten_pic_y();
+    gfx_fill_circle(scr_w / 2, py + pic / 2, pic / 2 + 2, 0xCCCCCC);
+    gfx_fill_circle(scr_w / 2, py + pic / 2, pic / 2, 0xE8E8E8);
+    user_picture(px + 20, py + 20, pic - 40, users[u].picture);
+    int nw = gfx_font_width(&font_huge, users[u].name);
+    gfx_text_font(&font_huge, (scr_w - nw) / 2, py + pic + 16, users[u].name, COL_WHITE);
+    int fx, fy, fw;
+    ten_field(&fx, &fy, &fw);
+    if (users[u].hash) {
+        gfx_fill(fx, fy, fw - 32, 32, COL_WHITE);
+        gfx_rect(fx, fy, fw - 32, 32, 0x999999);
+        if (password[0])
+            for (int k = 0; password[k] && k < 24; k++)
+                gfx_fill_circle(fx + 12 + k * 9, fy + 16, 3, COL_BLACK);
+        else
+            gfx_text(fx + 10, fy + (32 - FONT_H) / 2, "Password", 0x707070, COL_NONE);
+        gfx_fill(fx + fw - 32, fy, 32, 32, arrow_down ? color_mix(theme.accent, COL_BLACK, 60) : theme.accent);
+        int ax = fx + fw - 32 + 10, ay = fy + 16;
+        gfx_hline(ax, ay, 12, COL_WHITE);
+        for (int k = 0; k < 5; k++) {
+            gfx_pixel(ax + 11 - k, ay - k, COL_WHITE);
+            gfx_pixel(ax + 11 - k, ay + k, COL_WHITE);
+        }
+        if (wrong) {
+            const char *m = "The password is incorrect. Try again.";
+            gfx_text((scr_w - gfx_text_width(m)) / 2, fy + 44, m, COL_WHITE, COL_NONE);
+        }
+    } else {
+        int bw = 120;
+        gfx_fill((scr_w - bw) / 2, fy, bw, 32, 0x5A6A7A);
+        gfx_rect((scr_w - bw) / 2, fy, bw, 32, 0xA0B0C0);
+        gfx_text_center((scr_w - bw) / 2, fy + (32 - FONT_H) / 2, bw, "Sign in", COL_WHITE, COL_NONE);
+    }
+    /* the other accounts, bottom left */
+    if (nusers > 1)
+        for (int i = 0; i < nusers; i++) {
+            int x, y;
+            ten_user_row(i, &x, &y);
+            if (i == u)
+                gfx_fill_alpha(x - 6, y - 4, 200, 40, COL_WHITE, 50);
+            gfx_fill_circle(x + 16, y + 16, 16, 0xE8E8E8);
+            user_picture(x + 6, y + 6, 20, users[i].picture);
+            gfx_text(x + 42, y + (32 - FONT_H) / 2, users[i].name, COL_WHITE, COL_NONE);
+        }
+    int ox, oy;
+    ten_power(&ox, &oy);
+    icon_draw(ICON_POWER, ox, oy);
+    if (!users_installed()) {
+        const char *note = "RibOS is running from the CD. Click Sign in to start.";
+        gfx_text((scr_w - gfx_text_width(note)) / 2, scr_h - 30, note, 0xD0E0F0, COL_NONE);
+    }
+}
+
+static void submit(void);
+
+static bool ten_logon_press(void)
+{
+    if (welcome_until)
+        return true;
+    if (locked) {
+        locked = false;
+        if (sel < 0)
+            sel = 0;
+        wm_invalidate();
+        return true;
+    }
+    int ox, oy, fx, fy, fw;
+    ten_power(&ox, &oy);
+    if (ui_hit(ptr_x, ptr_y, ox, oy, 32, 32)) {
+        wm_shutdown_dialog();
+        return true;
+    }
+    if (sel < 0)
+        sel = 0;
+    ten_field(&fx, &fy, &fw);
+    if (users[sel].hash && ui_hit(ptr_x, ptr_y, fx + fw - 32, fy, 32, 32)) {
+        submit();
+        return true;
+    }
+    if (!users[sel].hash && ui_hit(ptr_x, ptr_y, (scr_w - 120) / 2, fy, 120, 32)) {
+        log_on(sel);
+        return true;
+    }
+    if (nusers > 1)
+        for (int i = 0; i < nusers; i++) {
+            int x, y;
+            ten_user_row(i, &x, &y);
+            if (ui_hit(ptr_x, ptr_y, x - 6, y - 4, 200, 40)) {
+                if (sel != i) {
+                    password[0] = 0;
+                    wrong = false;
+                }
+                sel = i;
+                wm_invalidate();
+                return true;
+            }
+        }
+    return true;
+}
+
 void logon_draw(void)
 {
     gfx_reset_view();
+    if (theme.ten) {
+        ten_logon_draw();
+        return;
+    }
     int bh = band_h();
     if (theme.aero) {                       /* the wallpaper's blue light, without the logo */
         static uint32_t *bg;
@@ -231,7 +408,7 @@ void logon_draw(void)
     int wr = gfx_font_width(&font_huge, "RibOS");
     logo_draw(right - wr - 70, ly - 6, 56);
     gfx_text_font(&font_huge, right - wr - 4, ly + 4, "RibOS", COL_WHITE);
-    gfx_text_font(&font_large_bold, right - 2, ly - 2, theme.aero ? "7" : "xp", 0xF7A13A);
+    gfx_text_font(&font_large_bold, right - 2, ly - 2, theme.aero ? "7" : "xp", 0xF7A13A);   /* the older looks */
     const char *hint = "To begin, click your user name";
     gfx_text_font(&font_large, right - gfx_font_width(&font_large, hint), ly + 64, hint, COL_WHITE);
     /* the users */
@@ -291,6 +468,8 @@ static void submit(void)
 
 void logon_press(void)
 {
+    if (theme.ten && ten_logon_press())
+        return;
     if (welcome_until)
         return;
     int bh = band_h();
@@ -328,6 +507,15 @@ void logon_key(int key, int mods)
     (void)mods;
     if (welcome_until)
         return;
+    if (theme.ten && locked) {
+        locked = false;
+        if (sel < 0)
+            sel = 0;
+        wm_invalidate();
+        return;
+    }
+    if (theme.ten && sel < 0)
+        sel = 0;
     int len = strlen(password);
     if (key == KEY_UP || key == KEY_DOWN) {
         sel = CLAMP(sel + (key == KEY_UP ? -1 : 1), 0, nusers - 1);
@@ -351,14 +539,14 @@ void logon_key(int key, int mods)
     wm_invalidate();
 }
 
-static void tour(void) { app_run("HELP.EXE", "Welcome to RibOS 7"); }
+static void tour(void) { app_run("HELP.EXE", "Welcome to RibOS " RIBOS_VERSION); }
 
 void logon_tick(void)
 {
     if (welcome_until && (int32_t)(timer_ms() - welcome_until) >= 0) {
         welcome_until = 0;
         wm_invalidate();
-        wm_balloon("Welcome to RibOS 7", "Click here to find out what is new, or click Start to begin.", tour);
+        wm_balloon("Welcome to RibOS " RIBOS_VERSION, "Click here to find out what is new, or click Start to begin.", tour);
     }
 }
 

@@ -13,10 +13,12 @@
 #include "proc.h"
 
 #define MAX_WINDOWS 32
-#define BTN_W (theme.aero ? 43 : theme.xp ? 21 : 16)     /* the close button */
-#define BTN_H (theme.aero ? 19 : theme.xp ? 21 : 14)
+#define BTN_W (theme.ten ? 46 : theme.aero ? 43 : theme.xp ? 21 : 16)     /* the close button */
+#define BTN_H (theme.ten ? TITLE_H : theme.aero ? 19 : theme.xp ? 21 : 14)
 /* the Aero look's minimize and maximize buttons are narrower than close */
-#define BTN_W_OF(kind) (theme.aero && (kind) % 100 != HT_CLOSE ? 26 : BTN_W)
+#define BTN_W_OF(kind) (theme.aero && !theme.ten && (kind) % 100 != HT_CLOSE ? 26 : BTN_W)
+#define SIDE_W (theme.ten ? BTN_W : 26)     /* minimize and maximize */
+#define GRAB 6                              /* RibOS 10: the resize border outside the thin frame */
 
 static window_t *wins[MAX_WINDOWS];
 static int nwins;
@@ -133,7 +135,9 @@ static bool dialog_style(window_t *w) { return w->no_minimize && w->no_maximize;
 static void title_buttons(window_t *w, int *min_x, int *max_x, int *close_x)
 {
     int f = frame_of(w), right = w->x + w->w - f - (theme.xp ? 3 : 2);
-    if (theme.aero)                         /* hanging from the top edge, as one group */
+    if (theme.ten)                          /* flush with the top right corner */
+        right = w->x + w->w - f;
+    else if (theme.aero)                         /* hanging from the top edge, as one group */
         right = w->x + w->w - (w->maximized ? f + 2 : 6);
     *close_x = right - BTN_W;
     if (dialog_style(w)) {
@@ -141,8 +145,8 @@ static void title_buttons(window_t *w, int *min_x, int *max_x, int *close_x)
         return;
     }
     if (theme.aero) {
-        *max_x = *close_x - 26;
-        *min_x = *max_x - 26;
+        *max_x = *close_x - SIDE_W;
+        *min_x = *max_x - SIDE_W;
         return;
     }
     *max_x = *close_x - 2 - BTN_W;
@@ -152,6 +156,8 @@ static void title_buttons(window_t *w, int *min_x, int *max_x, int *close_x)
 /* the top of the title-bar buttons */
 static int button_y(window_t *w)
 {
+    if (theme.ten)
+        return w->y + frame_of(w);
     if (theme.aero)
         return w->y + (w->maximized ? frame_of(w) : 1);
     return w->y + frame_of(w) + (TITLE_H - BTN_H) / 2;
@@ -161,10 +167,23 @@ enum { HT_NONE, HT_CLIENT, HT_TITLE, HT_MENU, HT_SYSBOX, HT_MIN, HT_MAX, HT_CLOS
 
 static int hit_test(window_t *w, int x, int y, int *edges)
 {
-    if (w->minimized || x < w->x || y < w->y || x >= w->x + w->w || y >= w->y + w->h)
+    if (w->minimized)
         return HT_NONE;
-    int f = frame_of(w);
     *edges = 0;
+    /* RibOS 10's frame is one pixel: the resize border is just outside it */
+    int g = theme.ten && w->resizable && !w->maximized && !w->frameless ? GRAB : 0;
+    if (x < w->x - g || y < w->y - g || x >= w->x + w->w + g || y >= w->y + w->h + g)
+        return HT_NONE;
+    if (g && (x < w->x || y < w->y || x >= w->x + w->w || y >= w->y + w->h)) {
+        int e = 0, corner = 12;
+        if (x < w->x + corner) e |= EDGE_L;
+        if (x >= w->x + w->w - corner) e |= EDGE_R;
+        if (y < w->y + corner) e |= EDGE_T;
+        if (y >= w->y + w->h - corner) e |= EDGE_B;
+        *edges = e;
+        return HT_BORDER;
+    }
+    int f = frame_of(w);
     if (w->frameless)
         return HT_CLIENT;
     if (theme.aero) {                       /* the buttons reach into the top edge */
@@ -172,8 +191,8 @@ static int hit_test(window_t *w, int x, int y, int *edges)
         title_buttons(w, &min_x, &max_x, &close_x);
         if (y >= by && y < by + BTN_H) {
             if (x >= close_x && x < close_x + BTN_W) return HT_CLOSE;
-            if (x >= max_x && x < max_x + 26) return HT_MAX;
-            if (x >= min_x && x < min_x + 26) return HT_MIN;
+            if (x >= max_x && x < max_x + SIDE_W) return HT_MAX;
+            if (x >= min_x && x < min_x + SIDE_W) return HT_MIN;
         }
     }
     if (x < w->x + f || x >= w->x + w->w - f || y < w->y + f || y >= w->y + w->h - f) {
@@ -614,9 +633,49 @@ static void aero_button(int x, int y, int kind, bool down, bool hover, bool enab
     aero_glyph(x, y, bw, kind, gc);
 }
 
+/* RibOS 10's caption buttons: flat, thin glyphs; close turns red under the pointer */
+static void ten_button(int x, int y, int kind, bool down, bool hover, bool enabled, bool active)
+{
+    int bw = BTN_W, bh = BTN_H, cx = x + bw / 2, cy = y + bh / 2;
+    uint32_t bg = active ? theme.title_active : theme.title_inactive;
+    uint32_t c = active ? theme.title_active_text : theme.title_inactive_text;
+    bool dark = ((bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF)) < 384;
+    if (kind % 100 == HT_CLOSE && (hover || down)) {
+        gfx_fill(x, y, bw, bh, down ? 0xF1707A : 0xE81123);
+        c = COL_WHITE;
+    } else if (enabled && (hover || down)) {
+        gfx_fill(x, y, bw, bh, color_mix(bg, dark ? COL_WHITE : COL_BLACK, down ? 50 : 26));
+    }
+    if (!enabled)
+        c = color_mix(c, bg, 150);
+    switch (kind) {
+    case HT_MIN:
+        gfx_hline(cx - 5, cy, 10, c);
+        break;
+    case HT_MAX:
+        gfx_rect(cx - 5, cy - 5, 10, 10, c);
+        break;
+    case HT_MAX + 100:
+        gfx_rect(cx - 5, cy - 3, 8, 8, c);
+        gfx_hline(cx - 3, cy - 5, 8, c);
+        gfx_vline(cx + 4, cy - 5, 8, c);
+        break;
+    case HT_CLOSE:
+        for (int i = 0; i < 10; i++) {
+            gfx_pixel(cx - 5 + i, cy - 5 + i, c);
+            gfx_pixel(cx + 4 - i, cy - 5 + i, c);
+        }
+        break;
+    }
+}
+
 void wm_paint_button(int x, int y, int kind, bool down, bool enabled, bool active)
 {
     int bw = BTN_W, bh = BTN_H;
+    if (theme.ten) {
+        ten_button(x, y, kind, down, paint_hot, enabled, active);
+        return;
+    }
     if (theme.aero) {
         aero_button(x, y, kind, down, paint_hot, enabled, active);
         return;
@@ -671,6 +730,13 @@ static void title_button(window_t *w, int x, int y, int kind, bool enabled)
 /* the title bar text, cut short with "..." if it does not fit */
 static void caption_text(int x, int y, int max_w, const char *title, bool active)
 {
+    if (theme.ten) {
+        gfx_set_view(x, y, MAX(max_w, 0), TITLE_H);
+        gfx_text_ellipsis(0, (TITLE_H - FONT_H) / 2, max_w, title, false,
+                          active ? theme.title_active_text : theme.title_inactive_text);
+        gfx_reset_view();
+        return;
+    }
     if (theme.aero) {                       /* dark text glowing on the glass */
         char buf[80];
         strlcpy(buf, title, sizeof buf);
@@ -781,6 +847,16 @@ static void aero_frame(int x, int y, int w, int h, int f, bool active, bool maxi
     gfx_rect(x + f - 1, y + top - 1, w - 2 * f + 2, h - top - f + 2, color_mix(tint, 0x0A1420, 140));
 }
 
+/* RibOS 10's frame: a flat title bar, a one-pixel border and a soft shadow */
+static void ten_frame(int x, int y, int w, int h, int f, bool active, bool maximized)
+{
+    if (!maximized)
+        gfx_shadow(x, y, w, h, 10, active ? 120 : 70);
+    gfx_fill(x, y, w, f + TITLE_H + 1, active ? theme.title_active : theme.title_inactive);
+    if (f > 0)
+        gfx_rect(x, y, w, h, active ? theme.frame : theme.frame_in);
+}
+
 /* the caption buttons sit in a group with a dark rim */
 static void aero_button_rim(int x, int y, int w)
 {
@@ -792,7 +868,12 @@ static void aero_button_rim(int x, int y, int w)
 void wm_paint_window(int x, int y, int w, int h, const char *title, int icon, bool active)
 {
     int f = THIN_FRAME;
-    if (theme.aero) {
+    if (theme.ten) {
+        ten_frame(x, y, w, h, f, active, false);
+        gfx_fill(x + f, y + f + TITLE_H + 1, w - 2 * f, h - 2 * f - TITLE_H - 1, theme.face);
+        if (icon != ICON_NONE)
+            icon_draw_small(icon, x + f + 7, y + f + (TITLE_H - 16) / 2);
+    } else if (theme.aero) {
         aero_frame(x, y, w, h, f, active, false);
         gfx_fill(x + f, y + f + TITLE_H + 1, w - 2 * f, h - 2 * f - TITLE_H - 1, theme.face);
         if (icon != ICON_NONE)
@@ -809,15 +890,20 @@ void wm_paint_window(int x, int y, int w, int h, const char *title, int icon, bo
     }
     int bx, by;
     wm_close_button_xy(x, y, w, &bx, &by);
-    int tx = x + f + (icon != ICON_NONE ? (theme.xp ? 23 : 20) : 4);
+    int tx = x + f + (icon != ICON_NONE ? (theme.ten ? 30 : theme.xp ? 23 : 20) : theme.ten ? 10 : 4);
     caption_text(tx, y + f, bx - 4 - tx, title, active);
     wm_paint_button(bx, by, HT_CLOSE, false, true, active);
-    if (theme.aero)
+    if (theme.aero && !theme.ten)
         aero_button_rim(bx, by, BTN_W);
 }
 
 void wm_close_button_xy(int x, int y, int w, int *bx, int *by)
 {
+    if (theme.ten) {
+        *bx = x + w - THIN_FRAME - BTN_W;
+        *by = y + THIN_FRAME;
+        return;
+    }
     if (theme.aero) {
         *bx = x + w - 6 - BTN_W;
         *by = y + 1;
@@ -847,7 +933,11 @@ static void draw_window(window_t *w)
         return;
     }
     int f = frame_of(w), tx = w->x + f, ty = w->y + f, tw = w->w - 2 * f;
-    if (theme.aero) {
+    if (theme.ten) {
+        ten_frame(w->x, w->y, w->w, w->h, f, active, w->maximized);
+        if (w->icon != ICON_NONE)
+            icon_draw_small(w->icon, tx + 7, ty + (TITLE_H - 16) / 2);
+    } else if (theme.aero) {
         aero_frame(w->x, w->y, w->w, w->h, f, active, w->maximized);
         if (w->icon != ICON_NONE)
             icon_draw_small(w->icon, tx + 1, ty + (TITLE_H - 16) / 2);
@@ -869,7 +959,7 @@ static void draw_window(window_t *w)
         title_button(w, max_x, by, w->maximized ? HT_MAX + 100 : HT_MAX, !w->no_maximize);
         title_button(w, min_x, by, HT_MIN, !w->no_minimize);
     }
-    if (theme.aero) {
+    if (theme.aero && !theme.ten) {
         int left = max_x > -1000 ? min_x : close_x;
         if (max_x > -1000) {
             gfx_fill_alpha(max_x, by, 1, BTN_H, 0x0A1828, 150);
@@ -877,7 +967,7 @@ static void draw_window(window_t *w)
         }
         aero_button_rim(left, by, close_x + BTN_W - left);
     }
-    int text_x = tx + (theme.aero ? 22 : theme.xp ? 23 : 20);
+    int text_x = tx + (theme.ten ? (w->icon != ICON_NONE ? 30 : 10) : theme.aero ? 22 : theme.xp ? 23 : 20);
     int text_right = (min_x > -1000 ? min_x : close_x) - 4;
     caption_text(text_x, ty, text_right - text_x, w->title, active);
 
