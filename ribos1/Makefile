@@ -91,13 +91,17 @@ ifeq ($(ARCH),arm64)
   WIN_DLL_CFLAGS := $(WIN_CFLAGS) -Iinclude -Wno-dll-attribute-on-redeclaration -Wno-empty-body
   WOUT        := $(OUT)/win32
   WIN_DLLS    := kernel32 gdi32 user32 msvcrt
-  WIN_DLL_FILES := $(patsubst %,$(WOUT)/%.dll,$(WIN_DLLS))
+  WIN_DLL_FILES := $(patsubst %,$(WOUT)/%.dll,$(WIN_DLLS) ribx64)
+  # the same samples built for x64 PCs, run by ribx64.dll
+  WIN_X64_CFLAGS := $(subst aarch64-pc-windows-msvc,x86_64-pc-windows-msvc,$(WIN_CFLAGS))
+  WIN_X64_LIBS := $(patsubst %,$(WOUT)/x64/%.lib,$(WIN_DLLS))
+  WIN_X64_EXES = $(patsubst %,$(WOUT)/x64/samples/%.exe,$(WIN_SAMPLES))
   WIN_SAMPLES := $(notdir $(patsubst %/,%,$(wildcard win32/samples/*/)))
   WIN_SAMPLE_EXES := $(patsubst %,$(WOUT)/samples/%.exe,$(WIN_SAMPLES))
   WIN_HDRS    := $(wildcard win32/include/*.h) win32/dll/w32.h include/abi.h
 endif
 
-.PHONY: all iso run run-iso test test-iso test-install test-windows clean programs
+.PHONY: all iso run run-iso test test-iso test-install test-windows test-x64 clean programs
 
 all: $(TARGET)
 
@@ -168,6 +172,31 @@ $(WOUT)/user32.dll: $(WOUT)/user32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/k
 $(WOUT)/msvcrt.dll: $(WOUT)/msvcrt.o $(WOUT)/w32lib.o $(WOUT)/kernel32.dll
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
 
+$(WOUT)/ribx64.dll: $(WOUT)/ribx64.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll
+	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
+
+# import libraries for x64 programs, from the ARM64 DLLs' exports
+$(WOUT)/x64/%.lib: $(WOUT)/%.dll tools/pe_exports.py
+	@mkdir -p $(dir $@)
+	python3 tools/pe_exports.py $< $(WOUT)/x64/$*.def
+	$(WIN_LINK) /lib /nologo /def:$(WOUT)/x64/$*.def /machine:x64 /out:$@
+
+$(WOUT)/x64/crt/%.o: win32/crt/%.c $(WIN_HDRS)
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_X64_CFLAGS) -c $< -o $@
+
+$(WOUT)/x64/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $(WIN_HDRS) $(WIN_X64_LIBS) $(WOUT)/x64/crt/console.o $(WOUT)/x64/crt/gui.o
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_X64_CFLAGS) -c $(wildcard win32/samples/$*/*.c) -o $(WOUT)/x64/samples/$*.o
+	if grep -q WinMain $(wildcard win32/samples/$*/*.c); then \
+	    $(WIN_LINK) /nologo /machine:x64 /nodefaultlib /subsystem:windows /entry:WinMainCRTStartup /out:$@ \
+	        $(WOUT)/x64/crt/gui.o $(WOUT)/x64/samples/$*.o $(WIN_X64_LIBS); \
+	else \
+	    $(WIN_LINK) /nologo /machine:x64 /nodefaultlib /subsystem:console /entry:mainCRTStartup /out:$@ \
+	        $(WOUT)/x64/crt/console.o $(WOUT)/x64/samples/$*.o $(WIN_X64_LIBS); \
+	fi
+	@echo "Built $@ (x64)"
+
 $(WOUT)/crt/%.o: win32/crt/%.c $(WIN_HDRS)
 	@mkdir -p $(dir $@)
 	$(WIN_CC) $(WIN_CFLAGS) -c $< -o $@
@@ -190,9 +219,10 @@ $(WOUT)/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $(WIN_HDRS) $(WIN_DLL_
 cap = $(shell python3 -c "import sys; n=sys.argv[1]; print(n[:1].upper()+n[1:])" $(1))
 BLOB_FILES := $(foreach p,$(PROG_EXES),Program|Files/RibOS|Samples/$(call cap,$(notdir $(p)))=$(p)) \
               $(foreach d,$(WIN_DLL_FILES),Windows/System32/$(notdir $(d))=$(d)) \
-              $(foreach s,$(WIN_SAMPLES),Program|Files/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/samples/$(s).exe)
+              $(foreach s,$(WIN_SAMPLES),Program|Files/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/samples/$(s).exe) \
+              $(foreach s,$(WIN_SAMPLES),Program|Files|(x64)/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/x64/samples/$(s).exe)
 
-$(OUT)/programs_blob.c: $(PROG_EXES) $(WIN_DLL_FILES) $(WIN_SAMPLE_EXES) tools/mkblob.py
+$(OUT)/programs_blob.c: $(PROG_EXES) $(WIN_DLL_FILES) $(WIN_SAMPLE_EXES) $(WIN_X64_EXES) tools/mkblob.py
 	@mkdir -p $(OUT)
 	python3 tools/mkblob.py $@ $(foreach f,$(BLOB_FILES),'$(f)')
 
@@ -280,6 +310,13 @@ test-windows: $(TARGET)
 	grep -q "started Snake.exe" $(OUT)/test-windows/serial.log
 	grep -q "started Win32 Demo.exe" $(OUT)/test-windows/serial.log
 	! grep -q "crashed" $(OUT)/test-windows/serial.log
+
+test-x64: $(TARGET)
+	python3 tools/qemu-test.py --arch arm64 --script tools/test-x64.txt $(TARGET) $(OUT)/test-x64
+	grep -q "WinHello.exe (pid [0-9]*) ended, code 0" $(OUT)/test-x64/serial.log
+	grep -q "started Mandelbrot.exe" $(OUT)/test-x64/serial.log
+	grep -q "started Win32 Demo.exe" $(OUT)/test-x64/serial.log
+	! grep -q "crashed" $(OUT)/test-x64/serial.log
 	@echo "PASSED: the Windows programs ran"
 
 clean:

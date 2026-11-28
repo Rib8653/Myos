@@ -118,6 +118,7 @@ typedef struct {
     uint64_t teb, peb;
     uint64_t stack_base, stack_limit;
     uint32_t gui, nmods, ninit, pid;
+    uint64_t x64_base, x64_end;     /* the x64 code of an x64 program */
     char cmdline[512];              /* "C:\Program Files\x\prog.exe" arguments */
     char exe_path[260];             /* C:\Program Files\x\prog.exe */
     ribos_pe_module_t mods[RIBOS_PE_MAX_MODS];

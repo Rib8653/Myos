@@ -15,6 +15,7 @@ bool  arch_user_supported(void);
 /* an address space where [RIBOS_USER_BASE, +size) is the memory at phys */
 void *arch_as_create(uintptr_t phys, size_t size);
 void  arch_as_destroy(void *as);
+void  arch_as_set_noexec(void *as, size_t offset, size_t size);  /* user code may not run there */
 void  arch_frame_init(void *frame, uintptr_t entry, uintptr_t sp, uint64_t a0, uint64_t a1);
 void  arch_frame_set_result(void *frame, uint64_t value);
 void  arch_frame_set_reg(void *frame, int reg, uint64_t value);   /* x0-x30 on arm64 */
@@ -27,3 +28,5 @@ uint64_t arch_user_fault_pc(void);   /* where it happened */  /* what went wrong
 /* kernel/proc.c, called from the architecture's system call trap: args[0]
  * receives the result */
 int proc_syscall(uint64_t nr, uint64_t *args);
+/* user code jumped into memory it may not run: where to go instead (x64 programs) */
+bool proc_exec_fault(uint64_t pc, uint64_t *to);

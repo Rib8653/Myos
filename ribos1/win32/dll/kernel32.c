@@ -50,6 +50,7 @@ EXPORT BOOL WINAPI TerminateProcess(HANDLE h, UINT code)
 }
 
 EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)-1; }
+EXPORT ribos_pe_start_t *WINAPI RibGetStart(void) { return start; }
 EXPORT HANDLE WINAPI GetCurrentThread(void) { return (HANDLE)-2; }
 EXPORT DWORD WINAPI GetCurrentProcessId(void) { return start ? start->pid : 1; }
 EXPORT DWORD WINAPI GetCurrentThreadId(void) { return (start ? start->pid : 1) + 1; }

@@ -58,10 +58,13 @@ int pe_check(const uint8_t *d, size_t n)
     switch (machine) {
     case MACHINE_ARM64:
         break;
+    case MACHINE_X64:
+        if (rd16(nt + 24) != 0x20B || (size_t)(nt - d) + 24 + rd16(nt + 20) > n)
+            return PE_DAMAGED;
+        return PE_X64;
     case MACHINE_ARM64EC:
     case MACHINE_ARM64X:
-    case MACHINE_X64:
-        return PE_X64;
+        return PE_OTHER;
     case MACHINE_I386:
         return PE_X86;
     default:
@@ -82,6 +85,7 @@ typedef struct {
     uint64_t pref_base;
     uint64_t at;                    /* offset in the program's memory */
     char name[32];
+    bool x64;                       /* x64 code, run by ribx64.dll */
 } module_t;
 
 struct pe_plan {
@@ -89,6 +93,8 @@ struct pe_plan {
     int nmods;
     char dir[FS_PATH_MAX];          /* the program's folder */
     size_t images;                  /* bytes for all the images */
+    size_t x64_size;                /* the x64 ones come first, in this many bytes */
+    bool x64;                       /* an x64 program */
     uint32_t stack;
     bool gui;
     /* filled in by pe_load */
@@ -145,11 +151,17 @@ static bool add_module(pe_plan_t *pl, file_t *f, const char *canon, char *err, s
     module_t *m = &pl->mods[pl->nmods];
     m->nt = nt_headers(f->data, f->size);
     int kind = m->nt ? pe_check(f->data, f->size) : PE_DOS;
-    if (!m->nt || (kind != PE_ARM64 && kind != PE_DLL) || rd16(m->nt + 4) != MACHINE_ARM64 ||
-        rd16(m->nt + 24) != 0x20B) {
-        ksnprintf(err, errn, "%s is not an ARM64 Windows file.", canon);
+    uint16_t machine = m->nt ? rd16(m->nt + 4) : 0;
+    /* an x64 program may bring x64 DLLs of its own; RibOS's are ARM64 */
+    bool x64_ok = machine == MACHINE_X64 && (pl->nmods == 0 || pl->x64);
+    if (!m->nt || (kind != PE_ARM64 && kind != PE_DLL && kind != PE_X64) ||
+        (machine != MACHINE_ARM64 && !x64_ok) || rd16(m->nt + 24) != 0x20B) {
+        ksnprintf(err, errn, "%s is not an ARM64 or x64 Windows file.", canon);
         return false;
     }
+    m->x64 = machine == MACHINE_X64;
+    if (pl->nmods == 0)
+        pl->x64 = m->x64;
     m->file = f;
     m->opt = m->nt + 24;
     m->nsect = rd16(m->nt + 6);
@@ -175,8 +187,6 @@ static bool add_module(pe_plan_t *pl, file_t *f, const char *canon, char *err, s
         }
     }
     strlcpy(m->name, canon, sizeof m->name);
-    m->at = pl->images;
-    pl->images += ALIGN_UP((size_t)m->size_of_image, 65536);
     pl->nmods++;
     return true;
 }
@@ -283,6 +293,29 @@ pe_plan_t *pe_plan(const char *path, char *err, size_t errn)
                 goto fail;
         }
     }
+    if (pl->x64) {                          /* the emulator */
+        file_t *e = find_dll(pl, "ribx64.dll");
+        if (!e) {
+            ksnprintf(err, errn, "ribx64.dll, which runs x64 programs, is missing from " PE_SYSTEM_DIR ".");
+            goto fail;
+        }
+        if (find_module(pl, "ribx64.dll") < 0 && !add_module(pl, e, "ribx64.dll", err, errn))
+            goto fail;
+    }
+    /* where each goes: x64 code first, in 2 MiB blocks of its own that ARM64
+     * code may not run (so jumping there leads to the emulator) */
+    pl->images = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < pl->nmods; i++)
+            if (pl->mods[i].x64 == (pass == 0)) {
+                pl->mods[i].at = pl->images;
+                pl->images += ALIGN_UP((size_t)pl->mods[i].size_of_image, 65536);
+            }
+        if (pass == 0) {
+            pl->images = ALIGN_UP(pl->images, 2u << 20);
+            pl->x64_size = pl->images;
+        }
+    }
     return pl;
 fail:
     kfree(pl);
@@ -290,6 +323,7 @@ fail:
 }
 
 size_t pe_plan_size(pe_plan_t *pl) { return pl->images + PE_EXTRA_BYTES; }
+size_t pe_plan_x64(pe_plan_t *pl) { return pl->x64_size; }
 uint32_t pe_plan_stack(pe_plan_t *pl) { return pl->stack; }
 bool pe_plan_gui(pe_plan_t *pl) { return pl->gui; }
 
@@ -667,6 +701,10 @@ bool pe_load(pe_plan_t *pl, uint8_t *mem, uint64_t va, size_t size, const char *
         goto fail;
     }
     out->images_end = va + pl->images + PE_EXTRA_BYTES;
+    st->x64_base = va;
+    st->x64_end = va + pl->x64_size;
+    out->x64_size = pl->x64_size;
+    out->x64_enter = pl->x64 ? resolve(&c, "ribx64.dll", "RibX64Enter", 0) : 0;
     out->missing = c.names;
     out->nmissing = c.nthunks;
     kprintf("pe: %s: %d modules, %d missing functions\n", exe->name, pl->nmods, c.nthunks);

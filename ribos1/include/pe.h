@@ -14,10 +14,12 @@ pe_plan_t *pe_plan(const char *path, char *err, size_t errn);
 size_t     pe_plan_size(pe_plan_t *pl);          /* bytes of the program's memory it takes */
 uint32_t   pe_plan_stack(pe_plan_t *pl);
 bool       pe_plan_gui(pe_plan_t *pl);
+size_t     pe_plan_x64(pe_plan_t *pl);           /* bytes of x64 code at the start, or 0 */
 void       pe_plan_free(pe_plan_t *pl);
 
 typedef struct {
     uint64_t entry, start, teb, images_end;
+    uint64_t x64_size, x64_enter;               /* x64 programs: see win32/dll/ribx64.c */
     char **missing;                              /* "dll!function" for each stub */
     int nmissing;
 } pe_result_t;

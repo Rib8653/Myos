@@ -22,6 +22,7 @@ static uint64_t fault_pc;
 #define SH_INNER    (3ULL << 8)
 #define AP_EL0_RW   (1ULL << 6)
 #define PXN         (1ULL << 53)
+#define UXN         (1ULL << 54)
 #define ATTR_NORMAL 1
 
 typedef struct { uint64_t *l0, *l1, *l2; void *raw; } as_t;
@@ -53,6 +54,14 @@ void *arch_as_create(uintptr_t phys, size_t size)
         as->l2[i] = (phys + i * USER_REGION_ALIGN) | BLOCK | AF | SH_INNER | (ATTR_NORMAL << 2) | AP_EL0_RW | PXN;
     dsb();
     return as;
+}
+
+void arch_as_set_noexec(void *p, size_t offset, size_t size)
+{
+    as_t *as = p;
+    for (size_t i = offset / USER_REGION_ALIGN; i < (offset + size + USER_REGION_ALIGN - 1) / USER_REGION_ALIGN && i < 512; i++)
+        as->l2[i] |= UXN;
+    dsb();
 }
 
 void arch_as_destroy(void *p)
@@ -150,6 +159,12 @@ void user_exception(frame_t *f)
             leave(f, USER_EXITED);
         if (timer_ms() - slice_start >= slice_len)
             leave(f, USER_PREEMPTED);
+        return;
+    }
+    uint64_t to;
+    if (ec == 0x20 && proc_exec_fault(f->elr, &to)) {
+        f->x[16] = f->elr;                  /* the x64 code it wanted to run */
+        f->elr = to;
         return;
     }
     uint64_t pc = f->elr - RIBOS_USER_BASE, addr = f->far;

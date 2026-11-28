@@ -9,6 +9,7 @@
 
 #define PROGRAMS_DIR "Program Files/RibOS Samples"
 #define WIN_PROGRAMS_DIR "Program Files/Windows Samples"
+#define WIN64_PROGRAMS_DIR "Program Files (x64)/Windows Samples"
 
 typedef struct proc proc_t;
 

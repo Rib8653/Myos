@@ -71,6 +71,7 @@ struct proc {
     int box_type, box_result;
     bool box_pending;
     uint64_t pe_start;              /* the ribos_pe_start_t the loader made */
+    uint64_t x64_end, x64_enter;    /* an x64 program: its code, and the emulator */
 };
 
 static proc_t *procs[MAX_PROCS];
@@ -117,7 +118,7 @@ int proc_check(const char *path)
     if (f->size >= 2 && f->data[0] == 'M' && f->data[1] == 'Z') {
         switch (pe_check(f->data, f->size)) {
         case PE_ARM64: return arch_user_supported() ? PROG_OK : PROG_UNSUPPORTED;
-        case PE_X64:   return PROG_WINDOWS_X64;
+        case PE_X64:   return arch_user_supported() ? PROG_OK : PROG_UNSUPPORTED;
         case PE_X86:   return PROG_WINDOWS_X86;
         case PE_DOS:   return PROG_DOS;
         case PE_DLL:   return PROG_DLL;
@@ -266,7 +267,13 @@ static proc_t *spawn_pe(const char *name, file_t *f, const char *args, window_t 
         return NULL;
     }
     p->gui = pe_plan_gui(pl);
+    size_t x64 = pe_plan_x64(pl);
     pe_plan_free(pl);
+    if (x64) {                              /* ARM64 code may not run the x64 code: see ribx64.c */
+        arch_as_set_noexec(p->as, 0, x64);
+        p->x64_end = RIBOS_USER_BASE + x64;
+        p->x64_enter = r.x64_enter;
+    }
     arch_sync_icache((void *)p->mem, images);
     arch_frame_init(p->frame, r.entry, (top - 64) & ~15ULL, r.start, 0);
     arch_frame_set_reg(p->frame, 18, r.teb);        /* Windows on ARM keeps the TEB in x18 */
@@ -596,6 +603,16 @@ static int64_t sys_list(proc_t *p, const char *path, char *buf, uint64_t max)
         buf[used] = 0;
     (void)p;
     return used;
+}
+
+/* ARM64 code jumped into an x64 program's code: on to the emulator */
+bool proc_exec_fault(uint64_t pc, uint64_t *to)
+{
+    proc_t *p = current;
+    if (!p || !p->x64_enter || pc < RIBOS_USER_BASE || pc >= p->x64_end)
+        return false;
+    *to = p->x64_enter;
+    return true;
 }
 
 int proc_syscall(uint64_t nr, uint64_t *a)

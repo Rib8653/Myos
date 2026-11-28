@@ -56,7 +56,7 @@ static menu_item_t app_item(const char *file)
 
 /* ---- the XP look's Start menu (see gui/startmenu.c) ---------------------------- */
 
-#define MAX_SAMPLES 16
+#define MAX_SAMPLES 32
 static char sample_paths[MAX_SAMPLES][FS_PATH_MAX];
 static char sample_names[MAX_SAMPLES][FS_NAME_MAX + 1];
 static int nsamples;
@@ -70,6 +70,8 @@ static menu_t xp_menu = { "", xp_items, 0 };
 
 static menu_item_t winsample_items[MAX_SAMPLES];
 static menu_t winsamples_menu = { "", winsample_items, 0 };
+static menu_item_t win64sample_items[MAX_SAMPLES];
+static menu_t win64samples_menu = { "", win64sample_items, 0 };
 
 /* the programs in one folder: their menu items, numbered from nsamples on */
 static int add_samples(const char *dir, menu_item_t *items, int icon)
@@ -97,6 +99,7 @@ static void load_samples(void)
     nsamples = 0;
     samples_menu.count = add_samples(PROGRAMS_DIR, sample_items, ICON_APP);
     winsamples_menu.count = add_samples(WIN_PROGRAMS_DIR, winsample_items, ICON_EXE);
+    win64samples_menu.count = add_samples(WIN64_PROGRAMS_DIR, win64sample_items, ICON_EXE);
 }
 
 static const menu_t *xp_start_menu(void)
@@ -124,6 +127,7 @@ static const menu_t *xp_start_menu(void)
     xp_all_items[n++] = (menu_item_t){ "Games", 0, &xp_games_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "RibOS Samples", 0, &samples_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "Windows Samples", 0, &winsamples_menu, ICON_PROGRAMS, 0 };
+    xp_all_items[n++] = (menu_item_t){ "Windows Samples (x64)", 0, &win64samples_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, 0 };
     if (app_find("IEXPLORE.EXE"))
         xp_all_items[n++] = app_item("IEXPLORE.EXE");

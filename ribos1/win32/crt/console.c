@@ -18,3 +18,6 @@ void mainCRTStartup(void)
     exit(main(argc, argv));
 }
 
+
+/* the compiler asks for this when a program uses floating point */
+int _fltused = 0;

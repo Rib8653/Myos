@@ -14,3 +14,4 @@ int   arch_user_run(void *as, void *frame, uint32_t slice_ms) { (void)as, (void)
 void  arch_sync_icache(void *p, size_t n) { (void)p, (void)n; }
 const char *arch_user_fault(void) { return ""; }
 uint64_t arch_user_fault_pc(void) { return 0; }
+void  arch_as_set_noexec(void *as, size_t offset, size_t size) { (void)as, (void)offset, (void)size; }

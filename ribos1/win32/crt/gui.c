@@ -23,3 +23,6 @@ void WinMainCRTStartup(void)
         cmd++;
     exit(WinMain(GetModuleHandleA(NULL), NULL, cmd, SW_SHOWDEFAULT));
 }
+
+/* the compiler asks for this when a program uses floating point */
+int _fltused = 0;

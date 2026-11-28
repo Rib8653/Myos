@@ -1,0 +1,37 @@
+# x64 Windows programs, run by ribx64.dll: the console one, then the GUI ones
+desktop
+wait 1
+key t
+wait 2
+key esc
+key ctrl-esc
+wait 1
+keys terminal
+wait 1
+key ret
+wait 2
+keys "\Program Files (x64)\Windows Samples\WinHello" x64 "two words"
+key ret
+wait 6
+keys Rib
+key ret
+wait 3
+shot 60-winhello-x64
+keys "\Program Files (x64)\Windows Samples\Mandelbrot"
+key ret
+wait 15
+shot 61-mandel-x64
+key alt-f4
+wait 1
+keys "\Program Files (x64)\Windows Samples\Snake"
+key ret
+wait 6
+key up
+wait 2
+shot 62-snake-x64
+key esc
+wait 1
+keys "\Program Files (x64)\Windows Samples\Win32 Demo"
+key ret
+wait 8
+shot 63-windemo-x64
