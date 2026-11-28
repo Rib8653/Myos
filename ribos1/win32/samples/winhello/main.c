@@ -20,7 +20,7 @@ int main(int argc, char **argv)
     printf("Hello from a Windows program!\n\n");
     printf("  Windows version: %lu.%lu (build %lu)\n", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
     printf("  Processor:       %s, %lu of them\n",
-           si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64 ? "ARM64" : "other", si.dwNumberOfProcessors);
+           si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64 ? "ARM64" : si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? "x64" : "other", si.dwNumberOfProcessors);
     printf("  Today:           %04d-%02d-%02d %02d:%02d\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
     printf("  Folder:          %s\n", dir);
     printf("  Arguments:       %d\n\n", argc - 1);

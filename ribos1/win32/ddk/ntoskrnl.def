@@ -1,0 +1,36 @@
+; what RibOS's kernel exports to drivers (kernel/ntos.c, drivers/virt/ntos_virt.c)
+LIBRARY ntoskrnl.exe
+EXPORTS
+    DbgPrint
+    ExAllocatePoolWithTag
+    ExAllocatePool2
+    ExFreePoolWithTag
+    ExFreePool
+    MmAllocateContiguousMemory
+    MmGetPhysicalAddress
+    KeStallExecutionProcessor
+    KeQuerySystemTime
+    KeQueryTimeIncrement
+    RtlInitUnicodeString
+    RtlRandomEx
+    _snprintf
+    strncpy
+    strlen
+    memcmp
+    memcpy
+    memmove
+    memset
+    RibVirtioFindDevice
+    RibVirtioStart
+    RibVirtioFeatures
+    RibVirtioVersion
+    RibVirtioReadConfig8
+    RibVirtioReady
+    RibVirtqCreate
+    RibVirtqSize
+    RibVirtqSetBuffer
+    RibVirtqPush
+    RibVirtqPop
+    RibVirtqNotify
+    RibNetRegister
+    RibNetReceive

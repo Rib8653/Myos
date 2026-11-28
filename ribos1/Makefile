@@ -99,6 +99,13 @@ ifeq ($(ARCH),arm64)
   WIN_SAMPLES := $(notdir $(patsubst %/,%,$(wildcard win32/samples/*/)))
   WIN_SAMPLE_EXES := $(patsubst %,$(WOUT)/samples/%.exe,$(WIN_SAMPLES))
   WIN_HDRS    := $(wildcard win32/include/*.h) win32/dll/w32.h include/abi.h
+  # kernel-mode drivers: win32/drivers/<name>/*.c -> <name>.sys, put in
+  # C:\Windows\System32\drivers and loaded by kernel/ntos.c at start-up
+  # Windows programs that are part of RibOS: win32/system/<name>/ -> C:\Windows\System32
+  WIN_SYSTEM  := $(notdir $(patsubst %/,%,$(wildcard win32/system/*/)))
+  WIN_SYSTEM_EXES := $(patsubst %,$(WOUT)/system/%.exe,$(WIN_SYSTEM))
+  WIN_DRIVERS := $(notdir $(patsubst %/,%,$(wildcard win32/drivers/*/)))
+  WIN_SYS_FILES := $(patsubst %,$(WOUT)/drivers/%.sys,$(WIN_DRIVERS))
 endif
 
 .PHONY: all iso run run-iso test test-iso test-install test-windows test-x64 clean programs
@@ -175,6 +182,17 @@ $(WOUT)/msvcrt.dll: $(WOUT)/msvcrt.o $(WOUT)/w32lib.o $(WOUT)/kernel32.dll
 $(WOUT)/ribx64.dll: $(WOUT)/ribx64.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
 
+$(WOUT)/ntoskrnl.lib: win32/ddk/ntoskrnl.def
+	@mkdir -p $(dir $@)
+	$(WIN_LINK) /lib /nologo /def:$< /machine:arm64 /out:$@
+
+$(WOUT)/drivers/%.sys: $$(wildcard win32/drivers/$$*/*.c) win32/ddk/ntddk.h $(WOUT)/ntoskrnl.lib
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_CFLAGS) -Iwin32/ddk -c $(wildcard win32/drivers/$*/*.c) -o $(WOUT)/drivers/$*.o
+	$(WIN_LINK) /nologo /machine:arm64 /nodefaultlib /driver /subsystem:native /entry:DriverEntry /out:$@ \
+	    $(WOUT)/drivers/$*.o $(WOUT)/ntoskrnl.lib
+	@echo "Built $@"
+
 # import libraries for x64 programs, from the ARM64 DLLs' exports
 $(WOUT)/x64/%.lib: $(WOUT)/%.dll tools/pe_exports.py
 	@mkdir -p $(dir $@)
@@ -214,15 +232,30 @@ $(WOUT)/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $(WIN_HDRS) $(WIN_DLL_
 	fi
 	@echo "Built $@"
 
+# the same for RibOS's own Windows programs
+$(WOUT)/system/%.exe: $$(wildcard win32/system/$$*/*.c) $(WIN_HDRS) $(WIN_DLL_FILES) $(WOUT)/crt/console.o $(WOUT)/crt/gui.o
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_CFLAGS) -c $(wildcard win32/system/$*/*.c) -o $(WOUT)/system/$*.o
+	if grep -q WinMain $(wildcard win32/system/$*/*.c); then \
+	    $(WIN_LINK) /nologo /machine:arm64 /nodefaultlib /subsystem:windows /entry:WinMainCRTStartup /out:$@ \
+	        $(WOUT)/crt/gui.o $(WOUT)/system/$*.o $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
+	else \
+	    $(WIN_LINK) /nologo /machine:arm64 /nodefaultlib /subsystem:console /entry:mainCRTStartup /out:$@ \
+	        $(WOUT)/crt/console.o $(WOUT)/system/$*.o $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
+	fi
+	@echo "Built $@"
+
 # everything built into the kernel, each as "where it goes on C:=the file",
 # with "|" for a space
 cap = $(shell python3 -c "import sys; n=sys.argv[1]; print(n[:1].upper()+n[1:])" $(1))
 BLOB_FILES := $(foreach p,$(PROG_EXES),Program|Files/RibOS|Samples/$(call cap,$(notdir $(p)))=$(p)) \
               $(foreach d,$(WIN_DLL_FILES),Windows/System32/$(notdir $(d))=$(d)) \
+              $(foreach d,$(WIN_SYSTEM_EXES),Windows/System32/$(notdir $(d))=$(d)) \
+              $(foreach d,$(WIN_SYS_FILES),Windows/System32/drivers/$(notdir $(d))=$(d)) \
               $(foreach s,$(WIN_SAMPLES),Program|Files/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/samples/$(s).exe) \
               $(foreach s,$(WIN_SAMPLES),Program|Files|(x64)/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/x64/samples/$(s).exe)
 
-$(OUT)/programs_blob.c: $(PROG_EXES) $(WIN_DLL_FILES) $(WIN_SAMPLE_EXES) $(WIN_X64_EXES) tools/mkblob.py
+$(OUT)/programs_blob.c: $(PROG_EXES) $(WIN_DLL_FILES) $(WIN_SYS_FILES) $(WIN_SYSTEM_EXES) $(WIN_SAMPLE_EXES) $(WIN_X64_EXES) tools/mkblob.py
 	@mkdir -p $(OUT)
 	python3 tools/mkblob.py $@ $(foreach f,$(BLOB_FILES),'$(f)')
 

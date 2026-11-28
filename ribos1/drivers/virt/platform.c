@@ -68,11 +68,10 @@ void input_poll(void)
     xhci_poll();
 }
 
+/* the virtio network card's driver is virtio_net.sys, loaded with the other
+ * .sys drivers before the network starts (kernel/ntos.c) */
 void net_probe(void)
 {
-    for (int i = 0; i < virtio_device_count(); i++)
-        if (virtio_device(i)->id == VIRTIO_ID_NET && virtio_net_init(virtio_device(i)))
-            return;
 }
 
 void block_probe(void)

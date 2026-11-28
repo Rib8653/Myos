@@ -70,7 +70,6 @@ uint32_t    virtio_cfg_read32(virtio_dev_t *d, uint32_t off);
 
 bool virtio_input_init(virtio_dev_t *d, char *name, size_t n);
 void virtio_input_poll(void);
-bool virtio_net_init(virtio_dev_t *d);
 bool virtio_blk_init(virtio_dev_t *d);
 bool virtio_gpu_init(virtio_dev_t *d, fb_info_t *fb, int width, int height);
 void virtio_gpu_flush(int x, int y, int w, int h);

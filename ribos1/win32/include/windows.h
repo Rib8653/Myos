@@ -256,6 +256,8 @@ typedef struct {
     WORD wProcessorLevel, wProcessorRevision;
 } SYSTEM_INFO, *LPSYSTEM_INFO;
 #define PROCESSOR_ARCHITECTURE_ARM64 12
+#define PROCESSOR_ARCHITECTURE_AMD64 9
+#define PROCESSOR_ARCHITECTURE_INTEL 0
 typedef struct {
     DWORD dwLength, dwMemoryLoad; DWORDLONG ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile,
     ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
@@ -407,6 +409,8 @@ WINBASEAPI void   WINAPI GetSystemInfo(LPSYSTEM_INFO si);
 WINBASEAPI void   WINAPI GetNativeSystemInfo(LPSYSTEM_INFO si);
 WINBASEAPI BOOL   WINAPI GlobalMemoryStatusEx(LPMEMORYSTATUSEX m);
 WINBASEAPI BOOL   WINAPI GetComputerNameA(LPSTR buf, LPDWORD n);
+WINBASEAPI UINT   WINAPI GetSystemDirectoryA(LPSTR buf, UINT n);
+WINBASEAPI UINT   WINAPI GetWindowsDirectoryA(LPSTR buf, UINT n);
 WINBASEAPI BOOL   WINAPI Beep(DWORD freq, DWORD ms);
 WINBASEAPI DWORD  WINAPI FormatMessageA(DWORD flags, LPCVOID src, DWORD id, DWORD lang, LPSTR buf, DWORD n, va_list *args);
 #define FORMAT_MESSAGE_ALLOCATE_BUFFER 0x100

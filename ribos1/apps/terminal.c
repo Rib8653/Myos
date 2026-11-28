@@ -3,6 +3,7 @@
 #include "fs.h"
 #include "net.h"
 #include "proc.h"
+#include "ntos.h"
 
 #define MAX_LINES 300
 #define LINE_LEN  160
@@ -398,6 +399,7 @@ static void cmd_help(term_t *t)
         "START program|file   Start a program (NOTEPAD, PAINT, ...) or open a file",
         "MEM                  Memory usage",
         "DEVICES              List hardware devices",
+        "DRIVERQUERY          List the drivers (.sys) RibOS loaded",
         "DISKS                List disks",
         "FORMAT               Prepare the first disk for RibFS",
         "IPCONFIG [/renew]    Network settings, or renew DHCP",
@@ -639,6 +641,19 @@ static void execute(window_t *w, char *cmdline)
         local_time(&tm);
         print(t, "%s %d %s %d, %02d:%02d:%02d", rtc_day_names[tm.weekday], tm.day, rtc_month_names[tm.month - 1],
               tm.year, tm.hour, tm.min, tm.sec);
+    } else if (!strcasecmp(c, "driverquery")) {
+        print(t, "%-16s %-26s %-18s %s", "Module Name", "Display Name", "Load Address", "State");
+        print(t, "%-16s %-26s %-18s %s", "================", "==========================", "==================",
+              "=======");
+        for (int i = 0; i < ntos_driver_count(); i++) {
+            const char *file, *desc, *status;
+            uint64_t base;
+            uint32_t size;
+            ntos_driver_info(i, &file, &desc, &status, &base, &size);
+            print(t, "%-16s %-26s 0x%016llx %s", file, desc, (unsigned long long)base, status);
+        }
+        if (!ntos_driver_count())
+            print(t, "No drivers in C:\\Windows\\System32\\drivers.");
     } else if (!strcasecmp(c, "uptime")) {
         char buf[24];
         format_uptime(timer_ms(), buf, sizeof buf);

@@ -173,7 +173,7 @@ const char *proc_problem(int check, const char *name, char *buf, size_t n)
 
 bool proc_find(const char *name, const char *cwd, char *out)
 {
-    char file[FS_PATH_MAX], tries[4][FS_PATH_MAX];
+    char file[FS_PATH_MAX], tries[5][FS_PATH_MAX];
     strlcpy(file, name, sizeof file);
     const char *dot = strrchr(fs_basename(file), '.');
     if (!dot && strlen(file) + 4 < sizeof file)
@@ -182,7 +182,8 @@ bool proc_find(const char *name, const char *cwd, char *out)
     fs_normalize(file, tries[1]);
     fs_join(PROGRAMS_DIR, file, tries[2]);
     fs_join(WIN_PROGRAMS_DIR, file, tries[3]);
-    for (int i = 0; i < 4; i++) {
+    fs_join("Windows/System32", file, tries[4]);
+    for (int i = 0; i < 5; i++) {
         file_t *f = fs_find(tries[i]);
         if (f && !f->dir) {
             strlcpy(out, f->name, FS_PATH_MAX);

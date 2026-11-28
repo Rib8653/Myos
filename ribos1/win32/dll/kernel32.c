@@ -2034,29 +2034,30 @@ EXPORT int WINAPI GetLocaleInfoEx(LPCWSTR name, DWORD type, LPWSTR buf, int n) {
 
 /* ---- the system ---------------------------------------------------------------------------- */
 
-EXPORT DWORD WINAPI GetVersion(void) { return 0x1DB10106; }      /* 6.1, build 7601: Windows 7 */
+EXPORT DWORD WINAPI GetVersion(void) { return 0x4A65000A; }      /* 10.0, build 19045: Windows 10 */
 EXPORT BOOL WINAPI GetVersionExA(LPOSVERSIONINFOA v)
 {
-    v->dwMajorVersion = 6;
-    v->dwMinorVersion = 1;
-    v->dwBuildNumber = 7601;
+    v->dwMajorVersion = 10;
+    v->dwMinorVersion = 0;
+    v->dwBuildNumber = 19045;
     v->dwPlatformId = 2;
-    w_strncpy0(v->szCSDVersion, "RibOS 7", 128);
+    w_strncpy0(v->szCSDVersion, "RibOS 10", 128);
     return TRUE;
 }
 EXPORT BOOL WINAPI GetVersionExW(LPOSVERSIONINFOW v)
 {
-    v->dwMajorVersion = 6;
-    v->dwMinorVersion = 1;
-    v->dwBuildNumber = 7601;
+    v->dwMajorVersion = 10;
+    v->dwMinorVersion = 0;
+    v->dwBuildNumber = 19045;
     v->dwPlatformId = 2;
-    w_from_utf8("RibOS 7", -1, v->szCSDVersion, 128);
+    w_from_utf8("RibOS 10", -1, v->szCSDVersion, 128);
     return TRUE;
 }
 EXPORT void WINAPI GetSystemInfo(LPSYSTEM_INFO si)
 {
     w_memset(si, 0, sizeof *si);
-    si->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_ARM64;
+    /* as on Windows on ARM: an x64 program (run by ribx64.dll) is told it is on an x64 PC */
+    si->wProcessorArchitecture = start && start->x64_end ? PROCESSOR_ARCHITECTURE_AMD64 : PROCESSOR_ARCHITECTURE_ARM64;
     si->dwPageSize = 4096;
     si->lpMinimumApplicationAddress = (LPVOID)RIBOS_USER_BASE;
     si->lpMaximumApplicationAddress = (LPVOID)(RIBOS_USER_BASE + (1ULL << 30));
@@ -2065,7 +2066,11 @@ EXPORT void WINAPI GetSystemInfo(LPSYSTEM_INFO si)
     si->dwAllocationGranularity = 65536;
     si->wProcessorLevel = 8;
 }
-EXPORT void WINAPI GetNativeSystemInfo(LPSYSTEM_INFO si) { GetSystemInfo(si); }
+EXPORT void WINAPI GetNativeSystemInfo(LPSYSTEM_INFO si)
+{
+    GetSystemInfo(si);
+    si->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_ARM64;
+}
 EXPORT BOOL WINAPI IsWow64Process(HANDLE h, PBOOL r) { *r = FALSE; return TRUE; }
 EXPORT BOOL WINAPI GetComputerNameA(LPSTR buf, LPDWORD n)
 {

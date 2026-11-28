@@ -2,6 +2,7 @@
  * arch_start() (arch/<arch>/arch.c) has already set up the CPU, the MMU and
  * boot_info; from here on everything is shared between x86 and arm64. */
 #include "kernel.h"
+#include "ntos.h"
 #include "drivers.h"
 #include "gui.h"
 #include "net.h"
@@ -63,6 +64,7 @@ void kmain(void)
     proc_install_samples();
     settings_load();
     boot_log("Disk: %s", fs_disk_status());
+    ntos_load_drivers();
     net_init();
     if (net_if) {
         char mac[18];

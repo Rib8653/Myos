@@ -55,6 +55,8 @@ int pe_check(const uint8_t *d, size_t n)
     uint16_t machine = rd16(nt + 4), chars = rd16(nt + 22);
     if (chars & 0x2000)
         return PE_DLL;
+    if (n >= (size_t)(nt - d) + 24 + 70 && rd16(nt + 24 + 68) == 1)
+        return PE_DLL;                  /* subsystem "native": a driver (.sys), not a program */
     switch (machine) {
     case MACHINE_ARM64:
         break;
