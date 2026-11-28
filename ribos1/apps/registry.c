@@ -21,6 +21,11 @@ const app_t app_table[] = {
     { "Welcome",      "WELCOME.EXE",  ICON_LOGO,     "Tips for getting started",        welcome_launch,  true },
     { "Task Manager", "TASKMGR.EXE",  ICON_SYSTEM,   "See and end running programs",    taskmgr_launch,  true },
     { "Internet Explorer", "IEXPLORE.EXE", ICON_IE,  "Browse the web",                  iexplore_launch, false },
+    { "Sticky Notes", "STICKY.EXE",   ICON_STICKY,   "Little notes on the desktop",     sticky_launch,   false },
+    { "Snipping Tool", "SNIP.EXE",    ICON_SNIP,     "Capture part of the screen",      snip_launch,     false },
+    { "Desktop Gadgets", "GADGETS.EXE", ICON_GADGETS, "A clock, a CPU meter and a calendar", gadgets_launch, true },
+    { "WordPad",      "WORDPAD.EXE",  ICON_WORDPAD,  "Write documents with bold, colours and sizes", wordpad_launch, false },
+    { "Photo Viewer", "PHOTOS.EXE",   ICON_PICTURES, "Look at pictures",                photos_launch,   false },
 };
 const int app_count = ARRAY_SIZE(app_table);
 
@@ -85,6 +90,8 @@ window_t *app_open_file(const char *path)
     shell_note_document(path);
     if (!strcasecmp(ext, ".PIC"))
         return app_run("PAINT.EXE", path);
+    if (!strcasecmp(ext, ".BMP"))
+        return app_run("PHOTOS.EXE", path);
     if (!strcasecmp(ext, ".HTM") || !strcasecmp(ext, ".HTML")) {
         char url[FS_PATH_MAX + 16];
         ksnprintf(url, sizeof url, "file:///%s", path);
@@ -131,6 +138,7 @@ const char *app_file_type(const char *path)
     if (!strcasecmp(ext, ".DLL")) return "Application Extension";
     if (!strcasecmp(ext, ".HTM") || !strcasecmp(ext, ".HTML")) return "HTML Document";
     if (!strcasecmp(ext, ".RTF")) return "Rich Text Document";
+    if (!strcasecmp(ext, ".BMP")) return "Bitmap Image";
     if (!strcasecmp(ext, ".INI")) return "Configuration Settings";
     return "File";
 }

@@ -8,7 +8,6 @@ int  wm_work_h(void);                          /* screen height above the taskba
 void wm_system_command(window_t *w, int cmd);
 void wm_zoom_rect(int x0, int y0, int w0, int h0, int x1, int y1, int w1, int h1);
 bool wm_is_double(void);                       /* the last press was a double-click */
-void wm_drag_window(window_t *w);              /* start moving a window with the mouse */
 void wm_draw_caption(int x, int y, int w, int icon, bool active);     /* title bar background */
 void wm_window_menu(window_t *w);              /* its system menu */
 void wm_paint_window(int x, int y, int w, int h, const char *title, int icon, bool active);

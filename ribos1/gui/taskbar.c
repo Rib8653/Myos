@@ -44,6 +44,8 @@ static void sync_order(void)
     norder = n;
     for (int k = 0; k < wm_count(); k++) {      /* add new ones at the end */
         window_t *w = wm_get(k);
+        if (w->no_taskbar)
+            continue;
         bool found = false;
         for (int i = 0; i < norder && !found; i++)
             found = order[i] == w;

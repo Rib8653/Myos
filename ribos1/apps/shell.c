@@ -114,6 +114,10 @@ static const menu_t *xp_start_menu(void)
     xp_access_items[a++] = app_item("PAINT.EXE");
     xp_access_items[a++] = app_item("SYSTEM.EXE");
     xp_access_items[a++] = app_item("WELCOME.EXE");
+    static const char *const more[] = { "STICKY.EXE", "SNIP.EXE", "WORDPAD.EXE", "GADGETS.EXE", "IEXPLORE.EXE" };
+    for (unsigned k = 0; k < ARRAY_SIZE(more); k++)
+        if (app_find(more[k]) && a < 16)
+            xp_access_items[a++] = app_item(more[k]);
     xp_access_menu.count = a;
     int n = 0;
     xp_all_items[n++] = (menu_item_t){ "Accessories", 0, &xp_access_menu, ICON_PROGRAMS, 0 };
@@ -121,6 +125,8 @@ static const menu_t *xp_start_menu(void)
     xp_all_items[n++] = (menu_item_t){ "RibOS Samples", 0, &samples_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "Windows Samples", 0, &winsamples_menu, ICON_PROGRAMS, 0 };
     xp_all_items[n++] = (menu_item_t){ "-", 0, NULL, ICON_NONE, 0 };
+    if (app_find("IEXPLORE.EXE"))
+        xp_all_items[n++] = app_item("IEXPLORE.EXE");
     xp_all_items[n++] = app_item("TERMINAL.EXE");
     xp_all_items[n++] = app_item("EXPLORER.EXE");
     xp_all_items[n++] = app_item("NETWORK.EXE");

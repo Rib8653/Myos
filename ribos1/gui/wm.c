@@ -99,8 +99,8 @@ static bool alive(window_t *w)
 
 /* ---- geometry --------------------------------------------------------------- */
 
-static int frame_of(window_t *w) { return w->resizable ? FRAME : THIN_FRAME; }
-static int deco_top(window_t *w) { return frame_of(w) + TITLE_H + 1 + (w->nmenus ? MENU_H : 0); }
+static int frame_of(window_t *w) { return w->frameless ? 0 : w->resizable ? FRAME : THIN_FRAME; }
+static int deco_top(window_t *w) { return w->frameless ? 0 : frame_of(w) + TITLE_H + 1 + (w->nmenus ? MENU_H : 0); }
 
 /* how far the client area is in from each edge of a window's frame */
 void wm_frame_extents(bool resizable, int *l, int *t, int *r, int *b)
@@ -165,6 +165,8 @@ static int hit_test(window_t *w, int x, int y, int *edges)
         return HT_NONE;
     int f = frame_of(w);
     *edges = 0;
+    if (w->frameless)
+        return HT_CLIENT;
     if (theme.aero) {                       /* the buttons reach into the top edge */
         int min_x, max_x, close_x, by = button_y(w);
         title_buttons(w, &min_x, &max_x, &close_x);
@@ -215,7 +217,10 @@ static int hit_test(window_t *w, int x, int y, int *edges)
 
 static window_t *window_at(int x, int y, int *ht, int *edges)
 {
+    for (int pass = 0; pass < 2; pass++)    /* windows on the desktop come last */
     for (int i = nwins - 1; i >= 0; i--) {
+        if (wins[i]->on_desktop != (pass == 1))
+            continue;
         int e = 0, h = hit_test(wins[i], x, y, &e);
         if (h != HT_NONE) {
             if (ht) *ht = h;
@@ -829,6 +834,18 @@ static void draw_window(window_t *w)
 {
     bool active = (w == focus) && !sw.on;
     gfx_reset_view();
+    if (w->frameless) {
+        if (theme.aero && !w->on_desktop)
+            gfx_shadow(w->x, w->y, w->w, w->h, 9, 140);
+        if (w->bg != COL_NONE)
+            gfx_fill(w->cx, w->cy, w->cw, w->ch, w->bg == COL_FACE ? theme.face : w->bg);
+        if (w->on_paint && w->cw > 0 && w->ch > 0) {
+            gfx_set_view(w->cx, w->cy, w->cw, w->ch);
+            w->on_paint(w);
+            gfx_reset_view();
+        }
+        return;
+    }
     int f = frame_of(w), tx = w->x + f, ty = w->y + f, tw = w->w - 2 * f;
     if (theme.aero) {
         aero_frame(w->x, w->y, w->w, w->h, f, active, w->maximized);
@@ -963,9 +980,10 @@ static void draw_all(void)
                 gfx_round_outline_alpha(w->x + 1, w->y + 1, w->w - 2, w->h - 2, 5, COL_WHITE, 150);
             }
     } else {
-        for (int i = 0; i < nwins; i++)
-            if (!wins[i]->minimized)
-                draw_window(wins[i]);
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < nwins; i++)
+                if (!wins[i]->minimized && wins[i]->on_desktop == (pass == 0))
+                    draw_window(wins[i]);
     }
     taskbar_draw();
     balloon_draw();

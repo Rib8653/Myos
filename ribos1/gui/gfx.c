@@ -1003,3 +1003,9 @@ void gfx_gradient_alpha(int x, int y, int w, int h, uint32_t top, uint32_t botto
         gfx_fill_alpha(x, y + j, w, 1, blend(top, bottom, t), a_top + (a_bottom - a_top) * t / 256);
     }
 }
+
+/* what is on the screen now (scr_w x scr_h): the Snipping Tool */
+void gfx_copy_screen(uint32_t *out)
+{
+    memcpy(out, bb, scr_w * scr_h * 4);
+}

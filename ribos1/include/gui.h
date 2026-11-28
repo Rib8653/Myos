@@ -101,6 +101,7 @@ void     gfx_gradient_alpha(int x, int y, int w, int h, uint32_t top, uint32_t b
 void     gfx_shadow(int x, int y, int w, int h, int size, int strength);
 void     gfx_text_glow(int x, int y, const char *s, bool bold, uint32_t fg, uint32_t glow, int strength);
 void     gfx_blit_scaled(int x, int y, int w, int h, const uint32_t *src, int sw, int sh);
+void     gfx_copy_screen(uint32_t *out);     /* scr_w x scr_h pixels */
 
 /* mouse pointer, drawn straight onto the screen above the back buffer */
 void gfx_cursor_move(int x, int y);
@@ -291,6 +292,9 @@ struct window {
     void (*on_destroy)(window_t *w);
     bool  dead;                 /* closed, freed at the end of the event loop */
     bool  want_moves;           /* on_mouse gets EV_MOVE with no button down too */
+    bool  frameless;            /* no frame or title bar: the program draws it all */
+    bool  on_desktop;           /* stays under the other windows (gadgets) */
+    bool  no_taskbar;           /* no taskbar button */
 };
 
 void      wm_init(void);
@@ -341,6 +345,7 @@ extern uint32_t idle_ms;                                /* for Task Manager */
 void      wm_balloon(const char *title, const char *text, void (*on_click)(void));
 void      wm_log_off(void);
 void      wm_pointer(int *x, int *y);
+void      wm_drag_window(window_t *w);              /* start moving a window with the mouse */
 void      wm_frame_extents(bool resizable, int *l, int *t, int *r, int *b);
 void      clipboard_set(const char *s, int n);          /* text */
 const char *clipboard_get(int *n);

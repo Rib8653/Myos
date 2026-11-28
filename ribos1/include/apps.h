@@ -37,6 +37,11 @@ window_t *sysinfo_launch(const char *arg);
 window_t *welcome_launch(const char *arg);
 window_t *taskmgr_launch(const char *arg);
 window_t *iexplore_launch(const char *arg);
+window_t *sticky_launch(const char *arg);
+window_t *snip_launch(const char *arg);
+window_t *gadgets_launch(const char *arg);
+window_t *wordpad_launch(const char *arg);
+window_t *photos_launch(const char *arg);
 
 /* Explorer: a folder window, or the two-pane view with the folder tree.
  * Special places: "::Computer", "::Control Panel", "$Trash". */
