@@ -181,9 +181,22 @@ void logon_draw(void)
 {
     gfx_reset_view();
     int bh = band_h();
-    if (theme.aero) {                       /* the wallpaper's blue light, dimmed */
-        desktop_fill(0, 0, scr_w, scr_h);
-        gfx_fill_alpha(0, 0, scr_w, scr_h, 0x062040, 110);
+    if (theme.aero) {                       /* the wallpaper's blue light, without the logo */
+        static uint32_t *bg;
+        static int bg_w, bg_h;
+        if (!bg || bg_w != scr_w || bg_h != scr_h) {
+            kfree(bg);
+            bg = kmalloc(scr_w * scr_h * 4);
+            bg_w = scr_w;
+            bg_h = scr_h;
+            if (bg)
+                paint_seven_ex(bg, scr_w, scr_h, false);
+        }
+        if (bg)
+            gfx_blit(0, 0, scr_w, scr_h, bg, scr_w);
+        else
+            gfx_fill(0, 0, scr_w, scr_h, 0x103A6E);
+        gfx_fill_alpha(0, 0, scr_w, scr_h, 0x062040, 70);
         if (welcome_until) {
             int w = gfx_font_width(&font_huge, "Welcome");
             gfx_text_font(&font_huge, (scr_w - w) / 2 + 2, scr_h / 2 - 18, "Welcome", 0x06203A);

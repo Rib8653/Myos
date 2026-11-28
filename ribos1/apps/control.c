@@ -151,7 +151,7 @@ static void saver_preview(int x, int y, int sw, int sh, int which)
         }
     if (which == 4) {
         logo_draw(x + sw / 2 - 16, y + sh / 2 - 26, 32);
-        gfx_text_center(x, y + sh / 2 + 10, sw, "RibOS 95", COL_WHITE, COL_NONE);
+        gfx_text_center(x, y + sh / 2 + 10, sw, "RibOS 7", COL_WHITE, COL_NONE);
     }
     if (which == 0)
         desktop_preview(x, y, sw, sh, wallpaper_index(), pattern_index());

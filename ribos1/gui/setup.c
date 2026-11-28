@@ -310,7 +310,7 @@ void setup_draw(void)
         gfx_pixel(x, 56, color_mix(0x00309C, 0xF29C38, 256 - ABS_DIFF(x * 2, scr_w) * 256 / scr_w));
     logo_draw(16, 10, 36);
     gfx_text_font(&font_large_bold, 62, 15, "RibOS", COL_WHITE);
-    gfx_text_font(&font_large, 62 + gfx_font_width(&font_large_bold, "RibOS "), 15, "XP Setup", 0xC8D6F8);
+    gfx_text_font(&font_large, 62 + gfx_font_width(&font_large_bold, "RibOS "), 15, "7 Setup", 0xC8D6F8);
 
     /* the steps, down the left */
     int sy = 110, step = su.page <= S_READY ? 0 : su.page == S_INSTALL ? (su.percent < 10 ? 1 : 2) : 3;

@@ -97,7 +97,7 @@ ifeq ($(ARCH),arm64)
   WIN_HDRS    := $(wildcard win32/include/*.h) win32/dll/w32.h include/abi.h
 endif
 
-.PHONY: all iso run run-iso test test-iso clean programs
+.PHONY: all iso run run-iso test test-iso test-install test-windows clean programs
 
 all: $(TARGET)
 
@@ -272,6 +272,15 @@ test-install: $(ISO)
 	        --script tools/test-installed.txt $(ISO) $(OUT)/test-install/installed
 	grep -q "RibFS on .*partition 2" $(OUT)/test-install/installed/serial.log
 	@echo "PASSED: RibOS installed itself and started from the disk"
+
+# arm64: run the sample Windows programs and check that they ran and ended well
+test-windows: $(TARGET)
+	python3 tools/qemu-test.py --arch arm64 --script tools/test-windows.txt $(TARGET) $(OUT)/test-windows
+	grep -q "WinHello.exe (pid [0-9]*) ended, code 0" $(OUT)/test-windows/serial.log
+	grep -q "started Snake.exe" $(OUT)/test-windows/serial.log
+	grep -q "started Win32 Demo.exe" $(OUT)/test-windows/serial.log
+	! grep -q "crashed" $(OUT)/test-windows/serial.log
+	@echo "PASSED: the Windows programs ran"
 
 clean:
 	rm -rf build

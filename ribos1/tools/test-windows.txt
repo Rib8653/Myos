@@ -1,0 +1,32 @@
+# Windows programs: the console one in the Command Prompt, then two GUI ones
+desktop
+wait 1
+key t
+wait 2
+key esc
+key ctrl-esc
+wait 1
+keys terminal
+wait 1
+key ret
+wait 2
+keys winhello one "two words"
+key ret
+wait 3
+keys Rib
+key ret
+wait 2
+shot 50-winhello
+keys snake
+key ret
+wait 3
+shot 51-snake
+key esc
+wait 1
+key ctrl-esc
+wait 1
+keys win32
+wait 1
+key ret
+wait 4
+shot 52-windemo

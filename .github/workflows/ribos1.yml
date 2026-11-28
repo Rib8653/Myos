@@ -36,7 +36,7 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update || true
           sudo apt-get install -y --no-install-recommends make python3 python3-pil \
-            gcc-aarch64-linux-gnu qemu-system-arm qemu-efi-aarch64 \
+            gcc-aarch64-linux-gnu clang lld qemu-system-arm qemu-efi-aarch64 \
             gcc nasm qemu-system-x86 grub-pc-bin grub-common xorriso mtools
 
       - name: Build
@@ -53,6 +53,10 @@ jobs:
         if: matrix.arch == 'arm64'
         run: make test-install
 
+      - name: Windows programs test (the sample ARM64 .exe files)
+        if: matrix.arch == 'arm64'
+        run: make test-windows
+
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,4 +70,7 @@ jobs:
             ribos1/build/${{ matrix.arch }}/test/
             ribos1/build/${{ matrix.arch }}/test-iso/
             ribos1/build/${{ matrix.arch }}/test-install/*/*.png
+            ribos1/build/${{ matrix.arch }}/test-windows/*.png
+            ribos1/build/${{ matrix.arch }}/win32/*.dll
+            ribos1/build/${{ matrix.arch }}/win32/samples/*.exe
           if-no-files-found: ignore

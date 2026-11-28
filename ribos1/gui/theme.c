@@ -299,7 +299,7 @@ static void paint_meadow(uint32_t *buf, int w, int h)
 
 /* RibOS 7: deep blue light with glowing ribbons sweeping across, and the
  * logo glowing in the middle */
-void paint_seven(uint32_t *buf, int w, int h)
+void paint_seven_ex(uint32_t *buf, int w, int h, bool logo)
 {
     int cx = w / 2, cy = h * 9 / 20;
     for (int y = 0; y < h; y++)
@@ -331,6 +331,8 @@ void paint_seven(uint32_t *buf, int w, int h)
                 buf[y * w + x] = mix(buf[y * w + x], rib[k].col, CLAMP(a, 0, 255));
             }
         }
+    if (!logo)
+        return;
     /* a glow behind the logo, then the logo */
     int r = h / 5;
     for (int y = MAX(cy - r, 0); y < MIN(cy + r, h); y++)
@@ -347,6 +349,8 @@ void paint_seven(uint32_t *buf, int w, int h)
     gfx_gradient_alpha(cx - size / 2, cy - size / 2, size, size / 2, COL_WHITE, COL_WHITE, 90, 10);
     gfx_offscreen_end();
 }
+
+void paint_seven(uint32_t *buf, int w, int h) { paint_seven_ex(buf, w, h, true); }
 
 static void paint_wallpaper(int which, uint32_t *buf, int w, int h)
 {

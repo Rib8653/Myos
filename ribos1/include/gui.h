@@ -175,6 +175,7 @@ void wallpaper_apply(int index);
 int  wallpaper_index(void);
 void paint_clouds(uint32_t *buf, int w, int h, int stride);
 void paint_seven(uint32_t *buf, int w, int h);     /* the RibOS 7 wallpaper */
+void paint_seven_ex(uint32_t *buf, int w, int h, bool logo);
 void desktop_fill(int x, int y, int w, int h);      /* wallpaper, or colour + pattern */
 void desktop_preview(int x, int y, int w, int h, int wallpaper, int pattern);
 
