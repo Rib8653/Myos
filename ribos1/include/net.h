@@ -54,6 +54,18 @@ void udp_unbind(uint16_t port);
 int  udp_send(uint32_t dst, uint16_t src_port, uint16_t dst_port, const void *data, uint16_t len);
 void udp_input(uint32_t src, uint32_t dst, const uint8_t *data, uint16_t len);
 
+/* TCP (net/tcp.c): client connections, driven by the event loop */
+typedef struct tcp_conn tcp_t;
+enum { TCP_CONNECTING, TCP_OPEN, TCP_CLOSED, TCP_ERROR };
+tcp_t *tcp_connect(uint32_t ip, uint16_t port);   /* NULL: no network or too many */
+int    tcp_state(tcp_t *c);                        /* TCP_*; CLOSED: the other end finished */
+int    tcp_send(tcp_t *c, const void *data, int len);  /* bytes taken, or -1 */
+int    tcp_recv(tcp_t *c, void *buf, int max);     /* bytes read (0: none yet) */
+int    tcp_available(tcp_t *c);
+void   tcp_close(tcp_t *c);                        /* the handle is gone after this */
+void   tcp_input(uint32_t src, uint32_t dst, const uint8_t *data, uint16_t len);
+void   tcp_tick(void);
+
 /* DHCP client */
 enum { DHCP_OFF, DHCP_SELECTING, DHCP_REQUESTING, DHCP_BOUND, DHCP_FAILED };
 void        dhcp_start(void);

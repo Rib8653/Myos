@@ -36,6 +36,7 @@ window_t *netapp_launch(const char *arg);
 window_t *sysinfo_launch(const char *arg);
 window_t *welcome_launch(const char *arg);
 window_t *taskmgr_launch(const char *arg);
+window_t *iexplore_launch(const char *arg);
 
 /* Explorer: a folder window, or the two-pane view with the folder tree.
  * Special places: "::Computer", "::Control Panel", "$Trash". */

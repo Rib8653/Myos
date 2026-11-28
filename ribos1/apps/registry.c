@@ -20,6 +20,7 @@ const app_t app_table[] = {
     { "System Information", "SYSTEM.EXE", ICON_SYSTEM, "About this computer",           sysinfo_launch,  true },
     { "Welcome",      "WELCOME.EXE",  ICON_LOGO,     "Tips for getting started",        welcome_launch,  true },
     { "Task Manager", "TASKMGR.EXE",  ICON_SYSTEM,   "See and end running programs",    taskmgr_launch,  true },
+    { "Internet Explorer", "IEXPLORE.EXE", ICON_IE,  "Browse the web",                  iexplore_launch, false },
 };
 const int app_count = ARRAY_SIZE(app_table);
 
@@ -74,9 +75,26 @@ window_t *app_open_file(const char *path)
         }
         return app_run(fs_basename(path), NULL);
     }
+    if (!strcasecmp(ext, ".DLL")) {
+        char msg[200];
+        ksnprintf(msg, sizeof msg, "%s is a DLL: it holds code that Windows programs use, and cannot be opened by "
+                                   "itself.", fs_basename(path));
+        wm_message_icon(fs_basename(path), msg, ICON_INFO);
+        return NULL;
+    }
     shell_note_document(path);
     if (!strcasecmp(ext, ".PIC"))
         return app_run("PAINT.EXE", path);
+    if (!strcasecmp(ext, ".HTM") || !strcasecmp(ext, ".HTML")) {
+        char url[FS_PATH_MAX + 16];
+        ksnprintf(url, sizeof url, "file:///%s", path);
+        return app_run("IEXPLORE.EXE", url);
+    }
+    if (!strcasecmp(ext, ".RTF") || !strcasecmp(ext, ".WRI"))
+        if (app_find("WORDPAD.EXE"))
+            return app_run("WORDPAD.EXE", path);
+    if (!strcasecmp(ext, ".NOTE") && app_find("STICKY.EXE"))
+        return app_run("STICKY.EXE", NULL);
     return app_run("NOTEPAD.EXE", path);
 }
 
@@ -87,10 +105,20 @@ int app_file_icon(const char *path)
         return ICON_PICTURE;
     if (!strcasecmp(ext, ".EXE")) {
         const app_t *a = app_find(fs_basename(path));
-        return a ? a->icon : ICON_APP;
+        if (a)
+            return a->icon;
+        return proc_check(path) == PROG_OK && fs_find(path) && fs_find(path)->data[0] == 'M' ? ICON_EXE : ICON_APP;
     }
     if (!strcasecmp(ext, ".INI"))
         return ICON_SETTINGS;
+    if (!strcasecmp(ext, ".DLL"))
+        return ICON_DLL;
+    if (!strcasecmp(ext, ".HTM") || !strcasecmp(ext, ".HTML"))
+        return ICON_IE;
+    if (!strcasecmp(ext, ".RTF") || !strcasecmp(ext, ".WRI"))
+        return ICON_WORDPAD;
+    if (!strcasecmp(ext, ".PNG") || !strcasecmp(ext, ".JPG") || !strcasecmp(ext, ".BMP") || !strcasecmp(ext, ".GIF"))
+        return ICON_PICTURES;
     return ICON_FILE;
 }
 
@@ -100,6 +128,9 @@ const char *app_file_type(const char *path)
     if (!strcasecmp(ext, ".TXT")) return "Text Document";
     if (!strcasecmp(ext, ".PIC")) return "Paint Picture";
     if (!strcasecmp(ext, ".EXE")) return "Application";
+    if (!strcasecmp(ext, ".DLL")) return "Application Extension";
+    if (!strcasecmp(ext, ".HTM") || !strcasecmp(ext, ".HTML")) return "HTML Document";
+    if (!strcasecmp(ext, ".RTF")) return "Rich Text Document";
     if (!strcasecmp(ext, ".INI")) return "Configuration Settings";
     return "File";
 }

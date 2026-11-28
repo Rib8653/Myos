@@ -102,6 +102,7 @@ void net_poll(void)
     arp_tick();
     dhcp_tick();
     dns_tick();
+    tcp_tick();
 }
 
 int eth_send(const uint8_t *dst, uint16_t type, const void *payload, uint16_t len)
@@ -324,6 +325,8 @@ void ip_input(const uint8_t *pkt, uint16_t len)
         icmp_input(src, h->ttl, payload, plen);
     else if (h->proto == 17)
         udp_input(src, dst, payload, plen);
+    else if (h->proto == 6)
+        tcp_input(src, dst, payload, plen);
 }
 
 /* ---- ICMP ------------------------------------------------------------------------- */
