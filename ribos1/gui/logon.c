@@ -145,6 +145,15 @@ void logon_auto(void)
     wm_invalidate();
 }
 
+void logon_as(int i)
+{
+    current = CLAMP(i, 0, nusers - 1);
+    active = false;
+    locked = false;
+    menu_close();
+    wm_invalidate();
+}
+
 static void log_on(int i)
 {
     current = i;

@@ -375,6 +375,9 @@ bool     users_remove(int i);
 void     logon_start(void);                             /* show the Welcome screen */
 void     setup_start(void);                             /* Setup, when started from the CD */
 void     logon_auto(void);                              /* log on as the only user */
+void     logon_as(int user);                            /* straight to the desktop as this user */
+bool     oobe_pending(void);                            /* Setup asked for the first-run questions */
+void     oobe_start(void);
 void     user_picture(int x, int y, int size, int which);
 #define  USER_PICTURES 6
 

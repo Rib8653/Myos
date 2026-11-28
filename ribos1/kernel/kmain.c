@@ -80,6 +80,8 @@ void kmain(void)
     bool from_cd = boot_info.boot_media == BOOT_CD && !strstr(boot_info.cmdline, "nosetup");
     if (from_cd || strstr(boot_info.cmdline, "setup"))
         setup_start();                  /* install, or try RibOS from the CD */
+    else if (oobe_pending())
+        oobe_start();                   /* the first start after Setup: who will use this PC? */
     else if (users_installed())
         logon_start();                  /* the Welcome screen */
     else
