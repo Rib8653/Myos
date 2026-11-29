@@ -224,16 +224,19 @@ static void aero_fill_menu(const char *q)
         n = add_app(xp_items, n, "NOTEPAD.EXE", NULL);
     } else {
         /* programs whose name, file or description has a word starting with what was typed */
-        for (int i = 0; i < app_count && n < 9; i++) {
-            const app_t *a = &app_table[i];
-            char file[16];
-            strlcpy(file, a->file, sizeof file);
-            char *dot = strchr(file, '.');
-            if (dot)
-                *dot = 0;
-            if (matches(a->name, q) || !strncasecmp(file, q, strlen(q)) || matches(a->description, q))
-                xp_items[n++] = app_item(a->file);
-        }
+        /* names first: "calendar" should find Calendar before Gadgets (which has one) */
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < app_count && n < 9; i++) {
+                const app_t *a = &app_table[i];
+                char file[16];
+                strlcpy(file, a->file, sizeof file);
+                char *dot = strchr(file, '.');
+                if (dot)
+                    *dot = 0;
+                bool by_name = matches(a->name, q) || !strncasecmp(file, q, strlen(q));
+                if (pass == 0 ? by_name : !by_name && matches(a->description, q))
+                    xp_items[n++] = app_item(a->file);
+            }
         for (int i = 0; i < nsamples && n < 9; i++)
             if (matches(sample_names[i], q))
                 xp_items[n++] = (menu_item_t){ sample_names[i], CMD_START_PROG + i, NULL,

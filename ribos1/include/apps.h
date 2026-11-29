@@ -42,6 +42,12 @@ window_t *snip_launch(const char *arg);
 window_t *gadgets_launch(const char *arg);
 window_t *wordpad_launch(const char *arg);
 window_t *photos_launch(const char *arg);
+window_t *calendar_launch(const char *arg);
+window_t *settings_launch(const char *arg);
+window_t *blocks_launch(const char *arg);
+window_t *sudoku_launch(const char *arg);
+window_t *catalog_launch(const char *arg);
+window_t *mediaplayer_launch(const char *arg);
 
 /* Explorer: a folder window, or the two-pane view with the folder tree.
  * Special places: "::Computer", "::Control Panel", "$Trash". */

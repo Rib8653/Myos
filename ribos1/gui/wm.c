@@ -81,6 +81,8 @@ window_t *wm_focused(void) { return focus; }
 int wm_count(void) { return nwins; }
 window_t *wm_get(int i) { return (i >= 0 && i < nwins) ? wins[i] : NULL; }
 bool wm_is_double(void) { return last_double; }
+static bool alive(window_t *w);
+bool wm_is_window(window_t *w) { return alive(w); }   /* still open (for callbacks that come later) */
 int wm_work_h(void) { return scr_h - TASKBAR_H; }
 
 void wm_work_area(int *x, int *y, int *w, int *h)

@@ -4,7 +4,6 @@
 #include "apps.h"
 
 extern int ptr_x, ptr_y, ptr_buttons;          /* the mouse */
-int  wm_work_h(void);                          /* screen height above the taskbar */
 void wm_system_command(window_t *w, int cmd);
 void wm_zoom_rect(int x0, int y0, int w0, int h0, int x1, int y1, int w1, int h1);
 bool wm_is_double(void);                       /* the last press was a double-click */
@@ -59,7 +58,6 @@ const char *start_query(void);
 const menu_t *shell_start_search(const char *query);   /* shell.c: rebuild the Start menu */
 
 /* logon.c: users and the Welcome screen */
-const char *current_user_name(void);
 int         current_user_picture(void);
 bool logon_active(void);
 void logon_draw(void);

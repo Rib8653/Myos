@@ -318,6 +318,10 @@ struct window {
 
 void      wm_init(void);
 window_t *wm_create(const char *title, int icon);
+int       wm_work_h(void);                      /* screen height above the taskbar */
+const char *current_user_name(void);
+int       current_user_picture(void);
+bool      wm_is_window(window_t *w);
 void      wm_set_client_size(window_t *w, int cw, int ch);
 void      wm_move(window_t *w, int x, int y);
 void      wm_center(window_t *w);

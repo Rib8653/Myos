@@ -26,6 +26,10 @@ const app_t app_table[] = {
     { "Desktop Gadgets", "GADGETS.EXE", ICON_GADGETS, "A clock, a CPU meter and a calendar", gadgets_launch, true },
     { "WordPad",      "WORDPAD.EXE",  ICON_WORDPAD,  "Write documents with bold, colours and sizes", wordpad_launch, false },
     { "Photo Viewer", "PHOTOS.EXE",   ICON_PICTURES, "Look at pictures",                photos_launch,   false },
+    { "Calendar",     "CALENDAR.EXE", ICON_DATETIME, "Your days, weeks and events",     calendar_launch, true },
+    { "Settings",     "SETTINGS.EXE", ICON_SETTINGS, "Display, colours, accounts, time and more", settings_launch, true },
+    { "Blocks",       "BLOCKS.EXE",   ICON_GAMES,    "Fit the falling shapes into full rows", blocks_launch, true },
+    { "Sudoku",       "SUDOKU.EXE",   ICON_GAMES,    "Fill the grid with 1 to 9",       sudoku_launch,   true },
 };
 const int app_count = ARRAY_SIZE(app_table);
 
