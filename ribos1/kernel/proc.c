@@ -1268,6 +1268,18 @@ int proc_syscall(uint64_t nr, uint64_t *a)
             p->dns_state = -2;                  /* the answer was taken: the next call asks again */
         break;
     }
+    case SYS_SOUND_WRITE: {
+        const int16_t *frames = uptr(p, a[0], a[1] * 4);
+        if (!sound_present())
+            break;
+        r = frames ? sound_write(frames, (int)MIN(a[1], 48000ULL)) : 0;
+        break;
+    }
+    case SYS_SOUND_QUEUED:
+        if (a[0])
+            sound_stop();
+        r = sound_present() ? sound_queued() : -1;
+        break;
     case SYS_RUN: {
         char arg[FS_PATH_MAX] = "";
         if (!ustr(p, a[0], s1, sizeof s1) || (a[1] && !ustr(p, a[1], arg, sizeof arg)))

@@ -2913,7 +2913,11 @@ EXPORT int WINAPI MessageBoxW(HWND h, LPCWSTR text, LPCWSTR caption, UINT type)
 }
 EXPORT int WINAPI MessageBoxExA(HWND h, LPCSTR t, LPCSTR c, UINT type, WORD lang) { return MessageBoxA(h, t, c, type); }
 EXPORT int WINAPI MessageBoxExW(HWND h, LPCWSTR t, LPCWSTR c, UINT type, WORD lang) { return MessageBoxW(h, t, c, type); }
-EXPORT BOOL WINAPI MessageBeep(UINT type) { return TRUE; }
+EXPORT BOOL WINAPI MessageBeep(UINT type)
+{
+    /* a high note for information, a low one for errors */
+    return Beep(type == MB_ICONHAND ? 330 : type == MB_ICONQUESTION ? 660 : 880, 120);
+}
 
 /* ---- drawing helpers ------------------------------------------------------------------------------ */
 

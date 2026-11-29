@@ -91,7 +91,7 @@ ifeq ($(ARCH),arm64)
                  -mno-stack-arg-probe -fno-math-errno -Wall -Wno-unused-parameter -Iwin32/include
   WIN_DLL_CFLAGS := $(WIN_CFLAGS) -Iinclude -Wno-dll-attribute-on-redeclaration -Wno-empty-body
   WOUT        := $(OUT)/win32
-  WIN_DLLS    := kernel32 gdi32 user32 msvcrt advapi32 ws2_32 comctl32 comdlg32
+  WIN_DLLS    := kernel32 gdi32 user32 msvcrt advapi32 ws2_32 comctl32 comdlg32 winmm
   WIN_DLL_FILES := $(patsubst %,$(WOUT)/%.dll,$(WIN_DLLS) ribx64)
   # the same samples built for x64 PCs, run by ribx64.dll
   WIN_X64_CFLAGS := $(subst aarch64-pc-windows-msvc,x86_64-pc-windows-msvc,$(WIN_CFLAGS))
@@ -179,6 +179,9 @@ $(WOUT)/user32.dll: $(WOUT)/user32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/k
 
 $(WOUT)/msvcrt.dll: $(WOUT)/msvcrt.o $(WOUT)/w32lib.o $(WOUT)/kernel32.dll
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
+
+$(WOUT)/winmm.dll: $(WOUT)/winmm.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll $(WOUT)/user32.dll
+	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib $(WOUT)/user32.lib
 
 $(WOUT)/comdlg32.dll: $(WOUT)/comdlg32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll $(WOUT)/user32.dll
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib $(WOUT)/user32.lib
@@ -274,7 +277,7 @@ BLOB_FILES := $(foreach p,$(PROG_EXES),Program|Files/RibOS|Samples/$(call cap,$(
               $(foreach s,$(WIN_SAMPLES),Program|Files/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/samples/$(s).exe) \
               $(foreach s,$(WIN_SAMPLES),Program|Files|(x64)/Windows|Samples/$(shell tr ' ' '|' < win32/samples/$(s)/name.txt)=$(WOUT)/x64/samples/$(s).exe)
 
-$(OUT)/programs_blob.c: $(PROG_EXES) $(WIN_DLL_FILES) $(WIN_SYS_FILES) $(WIN_SYSTEM_EXES) $(WIN_SAMPLE_EXES) $(WIN_X64_EXES) tools/mkblob.py
+$(OUT)/programs_blob.c: $(wildcard win32/samples/*/name.txt) $(PROG_EXES) $(WIN_DLL_FILES) $(WIN_SYS_FILES) $(WIN_SYSTEM_EXES) $(WIN_SAMPLE_EXES) $(WIN_X64_EXES) tools/mkblob.py
 	@mkdir -p $(OUT)
 	python3 tools/mkblob.py $@ $(foreach f,$(BLOB_FILES),'$(f)')
 

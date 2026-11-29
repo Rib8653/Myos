@@ -2562,7 +2562,44 @@ EXPORT BOOL WINAPI GetComputerNameW(LPWSTR buf, LPDWORD n)
     *n = 8;
     return TRUE;
 }
-EXPORT BOOL WINAPI Beep(DWORD f, DWORD ms) { return TRUE; }
+/* a tone through the sound card (if there is one); it waits until it has played, like Windows' */
+EXPORT BOOL WINAPI Beep(DWORD f, DWORD ms)
+{
+    if (f < 37 || f > 32767 || SYS1(SYS_SOUND_QUEUED, 0) < 0)
+        return FALSE;
+    static int16_t buf[2400 * 2];
+    /* a sine by turning a point round the circle: (c, s) rotated by the step's angle */
+    double a = 6.283185307179586 * f / 48000.0, ca = 1 - a * a / 2 + a * a * a * a / 24, sa = a - a * a * a / 6;
+    double c = 1, s = 0;
+    uint32_t total = 48 * ms, done = 0;
+    while (done < total) {
+        int n = total - done < 2400 ? (int)(total - done) : 2400;
+        for (int i = 0; i < n; i++) {
+            double fade = (done + i) < 480 ? (done + i) / 480.0 : total - (done + i) < 480 ? (total - done - i) / 480.0 : 1;
+            int16_t v = (int16_t)(s * fade * 9000);
+            buf[i * 2] = buf[i * 2 + 1] = v;
+            double nc = c * ca - s * sa;
+            s = s * ca + c * sa;
+            c = nc;
+            double r = c * c + s * s;           /* keep it on the circle */
+            c /= (1 + r) / 2;
+            s /= (1 + r) / 2;
+        }
+        int at = 0;
+        while (at < n) {
+            sl_t t = SYS2(SYS_SOUND_WRITE, buf + at * 2, n - at);
+            if (t < 0)
+                return FALSE;
+            at += (int)t;
+            if (at < n)
+                Sleep(10);
+        }
+        done += n;
+    }
+    while (SYS1(SYS_SOUND_QUEUED, 0) > 0)
+        Sleep(5);
+    return TRUE;
+}
 
 EXPORT DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID src, DWORD id, DWORD lang, LPSTR buf, DWORD n, va_list *args)
 {

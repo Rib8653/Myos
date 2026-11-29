@@ -59,6 +59,8 @@ enum {
     SYS_SOCK_CLOSE,         /* (sock)                                                   */
     SYS_DNS,                /* (name, uint32_t *ip): 1 found, 0 still looking, -1 not found;
                                call again with the same name until it isn't 0          */
+    SYS_SOUND_WRITE,        /* (frames, n): queue 48 kHz 16-bit stereo; frames taken, -1: no card */
+    SYS_SOUND_QUEUED,       /* (stop): frames waiting to play (stop != 0: drop them first) */
     SYS_COUNT
 };
 
