@@ -22,6 +22,7 @@ const char *proc_problem(int check, const char *name, char *buf, size_t n);
 /* start a program; console: the Command Prompt window it was typed in, or
  * NULL (one is opened if the program prints anything) */
 proc_t  *proc_spawn(const char *path, const char *args, window_t *console);
+extern const char *proc_spawn_cwd;      /* set around proc_spawn: the current folder to start in */
 /* find "hello" or "hello.exe" in folder cwd, then in PROGRAMS_DIR */
 bool     proc_find(const char *name, const char *cwd, char *out);
 void     proc_install_samples(void);      /* copy the built-in samples to PROGRAMS_DIR */

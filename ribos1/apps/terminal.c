@@ -765,7 +765,10 @@ static void start_program(window_t *w, const char *path, int argc, char **argv)
         if (quote)
             strlcat(args, "\"", sizeof args);
     }
-    if (proc_spawn(path, args, w)) {
+    proc_spawn_cwd = t->cwd;                /* a console program works in the prompt's folder */
+    proc_t *started = proc_spawn(path, args, w);
+    proc_spawn_cwd = NULL;
+    if (started) {
         t->job = JOB_PROGRAM;
         t->open_line = false;
     } else {

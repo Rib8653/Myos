@@ -33,13 +33,17 @@ EXPORT void WINAPI ExitProcess(UINT code)
 EXPORT void WINAPI RibStartProcess(ribos_pe_start_t *st)
 {
     start = st;
-    /* the current folder: the program's own */
-    w_path(st->exe_path, cwd, sizeof cwd);
-    char *slash = cwd;
-    for (char *s = cwd; *s; s++)
-        if (*s == '/')
-            slash = s;
-    *slash = 0;
+    /* the current folder: the one it was started in (a Command Prompt's), else the program's own */
+    if (st->cwd[0] == '/') {
+        w_strncpy0(cwd, st->cwd + 1, sizeof cwd);
+    } else {
+        w_path(st->exe_path, cwd, sizeof cwd);
+        char *slash = cwd;
+        for (char *s = cwd; *s; s++)
+            if (*s == '/')
+                slash = s;
+        *slash = 0;
+    }
     w_from_utf8(st->cmdline, -1, cmdline_w, 512);
     for (uint32_t i = 0; i < st->ninit; i++) {
         BOOL (*fn)(HINSTANCE, DWORD, LPVOID) = (BOOL (*)(HINSTANCE, DWORD, LPVOID))st->init[i].fn;

@@ -51,6 +51,14 @@ enum {
     SYS_WIN_MENU,           /* (win, menu, bytes): the window's menu bar (0 bytes: none) */
     SYS_POPUP_MENU,         /* (win, menu, bytes, x, y): a popup at screen x, y; the choice
                                comes as RIBOS_EV_COMMAND, or RIBOS_EV_MENU_CLOSED       */
+    SYS_SOCK_CONNECT,       /* (ip, port): a TCP connection starts; its number, or -1   */
+    SYS_SOCK_STATE,         /* (sock): RIBOS_TCP_*                                     */
+    SYS_SOCK_SEND,          /* (sock, buf, len): bytes taken (maybe fewer), or -1       */
+    SYS_SOCK_RECV,          /* (sock, buf, max): bytes read, 0 if none yet              */
+    SYS_SOCK_AVAIL,         /* (sock): bytes waiting                                    */
+    SYS_SOCK_CLOSE,         /* (sock)                                                   */
+    SYS_DNS,                /* (name, uint32_t *ip): 1 found, 0 still looking, -1 not found;
+                               call again with the same name until it isn't 0          */
     SYS_COUNT
 };
 
@@ -97,6 +105,10 @@ enum { RIBOS_MENU_ITEM, RIBOS_MENU_SEP, RIBOS_MENU_SUB, RIBOS_MENU_END };
 #define RIBOS_MF_RADIO    4
 #define RIBOS_MF_DEFAULT  8
 
+/* SYS_SOCK_STATE; IP addresses are in host byte order (0x0A000202 is 10.0.2.2) */
+enum { RIBOS_TCP_CONNECTING, RIBOS_TCP_OPEN, RIBOS_TCP_CLOSED, RIBOS_TCP_ERROR };
+#define RIBOS_MAX_SOCKS 16
+
 typedef struct {
     int32_t type;
     int32_t win;
@@ -140,6 +152,7 @@ typedef struct {
     uint64_t x64_base, x64_end;     /* the x64 code of an x64 program */
     char cmdline[512];              /* "C:\Program Files\x\prog.exe" arguments */
     char exe_path[260];             /* C:\Program Files\x\prog.exe */
+    char cwd[260];                  /* "/" and the current folder it starts in (a RibOS path), or "" */
     ribos_pe_module_t mods[RIBOS_PE_MAX_MODS];
     struct { uint64_t fn, module; } init[RIBOS_PE_MAX_INIT];  /* fn(module, 1, 0) */
 } ribos_pe_start_t;

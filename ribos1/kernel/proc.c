@@ -18,6 +18,7 @@
 #include "apps.h"
 #include "fs.h"
 #include "pe.h"
+#include "net.h"
 
 #define MAX_PROCS   64                  /* programs and their threads */
 #define MAX_PWIN    16
@@ -78,6 +79,11 @@ struct proc {
      * events and console; it has its own registers and waits */
     proc_t *leader;
     bool thread_exit;
+    /* sockets (ws2_32.dll): TCP connections, and one name being looked up */
+    tcp_t *socks[RIBOS_MAX_SOCKS];
+    char dns_name[128];
+    int dns_state;                  /* 0 looking, 1 found, -1 not found */
+    uint32_t dns_ip;
 };
 
 #define LEADER(p) ((p)->leader ? (p)->leader : (p))
@@ -312,6 +318,9 @@ static proc_t *spawn_pe(const char *name, file_t *f, const char *args, window_t 
     arch_frame_set_reg(p->frame, 18, r.teb);        /* Windows on ARM keeps the TEB in x18 */
     p->windows = true;
     p->pe_start = r.start;
+    ribos_pe_start_t *st = (ribos_pe_start_t *)(p->mem + (r.start - RIBOS_USER_BASE));
+    if (proc_spawn_cwd)                     /* "/" then the folder: "/" alone is the top folder */
+        ksnprintf(st->cwd, sizeof st->cwd, "/%s", proc_spawn_cwd);
     p->missing = r.missing;
     p->nmissing = r.nmissing;
     p->last_missing = -1;
@@ -320,6 +329,8 @@ static proc_t *spawn_pe(const char *name, file_t *f, const char *args, window_t 
     queue(p, name, f, p->gui ? NULL : console);
     return p;
 }
+
+const char *proc_spawn_cwd;
 
 proc_t *proc_spawn(const char *path, const char *args, window_t *console)
 {
@@ -485,6 +496,21 @@ proc_t *proc_of_window(window_t *w)
     pwin_t *pw = w->data;
     return pw->p;
 }
+
+/* a name lookup for a program finished; ctx is its pid */
+static void dns_done(void *ctx, const char *name, bool ok, uint32_t ip)
+{
+    int pid = (int)(intptr_t)ctx;
+    for (int i = 0; i < nprocs; i++) {
+        proc_t *p = procs[i];
+        if (p->pid == pid && !p->leader && !strcasecmp(p->dns_name, name)) {
+            p->dns_state = ok ? 1 : -1;
+            p->dns_ip = ip;
+        }
+    }
+}
+
+static tcp_t *sock_get(proc_t *p, uint64_t i) { return i < RIBOS_MAX_SOCKS ? p->socks[i] : NULL; }
 
 /* ---- menus from programs (SYS_WIN_MENU, SYS_POPUP_MENU) ------------------------------
  * The program's records become RibOS menus in one block of memory: the
@@ -1170,6 +1196,78 @@ int proc_syscall(uint64_t nr, uint64_t *a)
         r = 0;
         break;
     }
+    case SYS_SOCK_CONNECT: {
+        int slot = -1;
+        for (int i = 0; i < RIBOS_MAX_SOCKS && slot < 0; i++)
+            if (!p->socks[i])
+                slot = i;
+        if (slot < 0 || !net_if || !net_if->ip)
+            break;
+        p->socks[slot] = tcp_connect((uint32_t)a[0], (uint16_t)a[1]);
+        r = p->socks[slot] ? slot : -1;
+        break;
+    }
+    case SYS_SOCK_STATE: {
+        tcp_t *c = sock_get(p, a[0]);
+        r = c ? tcp_state(c) : RIBOS_TCP_ERROR;
+        break;
+    }
+    case SYS_SOCK_SEND: {
+        tcp_t *c = sock_get(p, a[0]);
+        const void *buf = uptr(p, a[1], a[2]);
+        if (c && buf)
+            r = tcp_send(c, buf, (int)MIN(a[2], 65536ULL));
+        break;
+    }
+    case SYS_SOCK_RECV: {
+        tcp_t *c = sock_get(p, a[0]);
+        void *buf = uptr(p, a[1], a[2]);
+        if (c && buf)
+            r = tcp_recv(c, buf, (int)MIN(a[2], 65536ULL));
+        break;
+    }
+    case SYS_SOCK_AVAIL: {
+        tcp_t *c = sock_get(p, a[0]);
+        r = c ? tcp_available(c) : -1;
+        break;
+    }
+    case SYS_SOCK_CLOSE: {
+        tcp_t *c = sock_get(p, a[0]);
+        if (c) {
+            tcp_close(c);
+            p->socks[a[0]] = NULL;
+            r = 0;
+        }
+        break;
+    }
+    case SYS_DNS: {
+        uint32_t *out = uptr(p, a[1], 4);
+        if (!out || !ustr(p, a[0], s2, sizeof p->dns_name))
+            break;
+        uint32_t ip;
+        if (ip_parse(s2, &ip)) {
+            *out = ip;
+            r = 1;
+            break;
+        }
+        if (strcasecmp(s2, p->dns_name) || p->dns_state == -2) {    /* a new lookup */
+            if (!net_if || !net_if->ip)
+                break;
+            strlcpy(p->dns_name, s2, sizeof p->dns_name);
+            p->dns_state = 0;
+            if (!dns_resolve(s2, dns_done, (void *)(intptr_t)p->pid)) {
+                p->dns_name[0] = 0;             /* the resolver is busy: try again later */
+                r = 0;
+                break;
+            }
+        }
+        if (p->dns_state == 1)
+            *out = p->dns_ip;
+        r = p->dns_state;
+        if (r)
+            p->dns_state = -2;                  /* the answer was taken: the next call asks again */
+        break;
+    }
     case SYS_RUN: {
         char arg[FS_PATH_MAX] = "";
         if (!ustr(p, a[0], s1, sizeof s1) || (a[1] && !ustr(p, a[1], arg, sizeof arg)))
@@ -1207,6 +1305,11 @@ static void finish(proc_t *p, bool crashed)
     for (int i = 0; i < nprocs; i++)            /* its other threads end with it */
         if (procs[i]->leader == p)
             procs[i]->state = P_DEAD;
+    for (int i = 0; i < RIBOS_MAX_SOCKS; i++)   /* and its connections */
+        if (p->socks[i]) {
+            tcp_close(p->socks[i]);
+            p->socks[i] = NULL;
+        }
     for (int i = 0; i < MAX_PWIN; i++) {
         pwin_t *pw = p->wins[i];
         if (!pw)

@@ -91,7 +91,7 @@ ifeq ($(ARCH),arm64)
                  -mno-stack-arg-probe -fno-math-errno -Wall -Wno-unused-parameter -Iwin32/include
   WIN_DLL_CFLAGS := $(WIN_CFLAGS) -Iinclude -Wno-dll-attribute-on-redeclaration -Wno-empty-body
   WOUT        := $(OUT)/win32
-  WIN_DLLS    := kernel32 gdi32 user32 msvcrt advapi32
+  WIN_DLLS    := kernel32 gdi32 user32 msvcrt advapi32 ws2_32
   WIN_DLL_FILES := $(patsubst %,$(WOUT)/%.dll,$(WIN_DLLS) ribx64)
   # the same samples built for x64 PCs, run by ribx64.dll
   WIN_X64_CFLAGS := $(subst aarch64-pc-windows-msvc,x86_64-pc-windows-msvc,$(WIN_CFLAGS))
@@ -178,6 +178,9 @@ $(WOUT)/user32.dll: $(WOUT)/user32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/k
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib $(WOUT)/gdi32.lib
 
 $(WOUT)/msvcrt.dll: $(WOUT)/msvcrt.o $(WOUT)/w32lib.o $(WOUT)/kernel32.dll
+	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
+
+$(WOUT)/ws2_32.dll: $(WOUT)/ws2_32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
 
 $(WOUT)/advapi32.dll: $(WOUT)/advapi32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll
@@ -359,13 +362,16 @@ test-windows: $(TARGET)
 # arm64: Internet Explorer over HTTPS, against a local TLS 1.3 server
 test-https: $(TARGET)
 	@mkdir -p $(OUT)/test-https
-	python3 tools/tls-server.py 8443 $(OUT)/test-https/www 150 > $(OUT)/test-https/server.log 2>&1 &
+	python3 tools/tls-server.py 8443 $(OUT)/test-https/www 170 > $(OUT)/test-https/server.log 2>&1 &
+	timeout 170 python3 -m http.server 8124 --directory $(OUT)/test-https/www > $(OUT)/test-https/http.log 2>&1 &
 	sleep 3
 	python3 tools/qemu-test.py --arch arm64 --script tools/test-https.txt $(TARGET) $(OUT)/test-https
 	grep -q "tls: 10.0.2.2: connected, TLS 1.3" $(OUT)/test-https/serial.log
 	test "$$(grep -c 'GET /' $(OUT)/test-https/server.log)" -ge 2
 	! grep "tls:" $(OUT)/test-https/serial.log | grep -v connected
-	@echo "PASSED: HTTPS pages loaded over TLS 1.3"
+	grep -q "curl.exe (pid [0-9]*) ended, code 0" $(OUT)/test-https/serial.log
+	grep -q "GET /index.html" $(OUT)/test-https/http.log
+	@echo "PASSED: HTTPS pages loaded over TLS 1.3, and curl.exe fetched a page with Windows Sockets"
 
 test-x64: $(TARGET)
 	python3 tools/qemu-test.py --arch arm64 --script tools/test-x64.txt $(TARGET) $(OUT)/test-x64

@@ -18,3 +18,12 @@ wait 15
 key ctrl-end
 wait 2
 shot 98-https-big
+key ctrl-esc
+wait 1
+keys terminal
+key ret
+wait 3
+keys curl -i http://10.0.2.2:8124/index.html
+key ret
+wait 6
+shot 99-curl
