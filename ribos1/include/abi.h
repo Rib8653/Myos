@@ -44,6 +44,10 @@ enum {
     SYS_W32_MISSING,        /* x16 = which: a Windows function RibOS does not have     */
     SYS_WIN_STATE,          /* (win, RIBOS_SHOW_*)                                     */
     SYS_CLIPBOARD,          /* (buf, len, set): set text, or get it (bytes)            */
+    SYS_THREAD_CREATE,      /* (entry, arg, stack top, TEB): thread id, or -1          */
+    SYS_THREAD_EXIT,        /* (): this thread ends; the process goes on               */
+    SYS_YIELD,              /* (): let other threads and programs run                  */
+    SYS_THREAD_KILL,        /* (thread id): 0, or -1                                   */
     SYS_COUNT
 };
 

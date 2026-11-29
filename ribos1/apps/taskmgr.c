@@ -90,10 +90,10 @@ static void paint(window_t *w)
             gfx_text(lx + 7, ly + 3, "Task", theme.button_text, COL_NONE);
             gfx_text(lx + lw - 97, ly + 3, "Status", theme.button_text, COL_NONE);
         } else {
-            static const int cx[] = { 0, 150, 200, 250 };
-            static const char *const heads[] = { "Image Name", "PID", "CPU", "Mem Usage" };
-            for (int c = 0; c < 4; c++) {
-                int x0 = lx + 2 + cx[c], x1 = c < 3 ? lx + 2 + cx[c + 1] : lx + lw - 2;
+            static const int cx[] = { 0, 150, 200, 250, 330 };
+            static const char *const heads[] = { "Image Name", "PID", "CPU", "Mem Usage", "Threads" };
+            for (int c = 0; c < 5; c++) {
+                int x0 = lx + 2 + cx[c], x1 = c < 4 ? lx + 2 + cx[c + 1] : lx + lw - 2;
                 ui_bevel_thin(x0, ly + 2, x1 - x0, 18, true);
                 gfx_text(x0 + 5, ly + 3, heads[c], theme.button_text, COL_NONE);
             }
@@ -136,6 +136,8 @@ static void paint(window_t *w)
                 gfx_text(lx + 207, y + 1, buf, fg, COL_NONE);
                 ksnprintf(buf, sizeof buf, "%u K", (unsigned)info.mem_kb);
                 gfx_text(lx + 257, y + 1, buf, fg, COL_NONE);
+                ksnprintf(buf, sizeof buf, "%d", info.threads);
+                gfx_text(lx + 337, y + 1, buf, fg, COL_NONE);
             }
         }
     } else {

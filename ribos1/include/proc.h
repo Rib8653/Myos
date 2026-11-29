@@ -35,7 +35,7 @@ typedef struct {
     char name[64];
     uint32_t mem_kb, cpu_ms;
     const char *state;
-    int windows;
+    int windows, threads;
 } proc_info_t;
 int      proc_count(void);
 proc_t  *proc_get(int i);

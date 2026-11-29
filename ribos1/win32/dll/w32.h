@@ -10,6 +10,7 @@
 #elif defined(RIB_DLL_GDI32)
 #define WINGDIAPI __declspec(dllexport)
 #endif
+#include <stdbool.h>
 #include <windows.h>
 #include "abi.h"
 

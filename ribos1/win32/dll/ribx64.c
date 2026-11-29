@@ -37,7 +37,7 @@ enum { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI };
 typedef union { uint8_t b[16]; uint16_t w[8]; uint32_t d[4]; uint64_t q[2]; int8_t sb[16]; int16_t sw[8];
                 int32_t sd[4]; int64_t sq[2]; float f[4]; double df[2]; } xmm_t;
 
-static struct {
+typedef struct {
     uint64_t r[16];
     uint64_t rip, flags;
     xmm_t x[16];
@@ -45,7 +45,17 @@ static struct {
     uint64_t gs, fs;
     uint64_t lo, hi;                /* the x64 images */
     bool ready;
-} cpu;
+} cpu_t;
+
+/* each thread has its own x64 registers, found through its TEB (x18) */
+#define TEB_CPU 0x1F00
+static inline cpu_t *cpu_get(void)
+{
+    uint64_t teb;
+    __asm__("mov %0, x18" : "=r"(teb));
+    return *(cpu_t **)(teb + TEB_CPU);
+}
+#define cpu (*cpu_get())
 
 /* the instruction being decoded */
 typedef struct {
@@ -122,8 +132,16 @@ static void stop(const char *why, uint64_t at)
 
 static void init(void)
 {
-    if (cpu.ready)
+    uint64_t t;
+    __asm__ volatile("mov %0, x18" : "=r"(t));
+    cpu_t **slot = (cpu_t **)(t + TEB_CPU);
+    if (*slot && (*slot)->ready)
         return;
+    if (!*slot) {
+        *slot = VirtualAlloc(NULL, sizeof(cpu_t), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!*slot)
+            stop("there is no memory for its registers", 0);
+    }
     ribos_pe_start_t *st = RibGetStart();
     cpu.lo = st ? st->x64_base : 0;
     cpu.hi = st ? st->x64_end : 0;

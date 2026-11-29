@@ -185,6 +185,10 @@ typedef union { struct { DWORD LowPart; DWORD HighPart; }; ULONGLONG QuadPart; }
 #define FILE_TYPE_CHAR    2
 #define ERROR_SUCCESS          0
 #define ERROR_FILE_NOT_FOUND   2
+#define ERROR_TOO_MANY_OPEN_FILES 4
+#define ERROR_NOT_OWNER        288
+#define ERROR_TOO_MANY_POSTS   298
+#define ERROR_TIMEOUT          1460
 #define ERROR_PATH_NOT_FOUND   3
 #define ERROR_ACCESS_DENIED    5
 #define ERROR_INVALID_HANDLE   6
@@ -218,6 +222,8 @@ typedef union { struct { DWORD LowPart; DWORD HighPart; }; ULONGLONG QuadPart; }
 #define CP_UTF8 65001
 #define WAIT_OBJECT_0 0
 #define WAIT_TIMEOUT 258
+#define STILL_ACTIVE 259
+#define CREATE_SUSPENDED 0x4
 #define WAIT_FAILED ((DWORD)0xFFFFFFFF)
 #define TLS_OUT_OF_INDEXES ((DWORD)0xFFFFFFFF)
 #define DLL_PROCESS_ATTACH 1
@@ -339,10 +345,26 @@ WINBASEAPI void   WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs);
 WINBASEAPI void   WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs);
 WINBASEAPI HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T stack, LPTHREAD_START_ROUTINE fn, LPVOID arg,
                                       DWORD flags, LPDWORD id);
+WINBASEAPI void   WINAPI ExitThread(DWORD code);
+WINBASEAPI DWORD  WINAPI ResumeThread(HANDLE h);
+WINBASEAPI BOOL   WINAPI TerminateThread(HANDLE h, DWORD code);
+WINBASEAPI BOOL   WINAPI GetExitCodeThread(HANDLE h, LPDWORD code);
+WINBASEAPI DWORD  WINAPI GetThreadId(HANDLE h);
+WINBASEAPI BOOL   WINAPI SwitchToThread(void);
+WINBASEAPI LONG   WINAPI InterlockedIncrement(volatile LONG *p);
+WINBASEAPI LONG   WINAPI InterlockedDecrement(volatile LONG *p);
+WINBASEAPI LONG   WINAPI InterlockedExchange(volatile LONG *p, LONG v);
+WINBASEAPI LONG   WINAPI InterlockedExchangeAdd(volatile LONG *p, LONG v);
+WINBASEAPI LONG   WINAPI InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp);
 WINBASEAPI HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL initial, LPCSTR name);
 WINBASEAPI BOOL   WINAPI SetEvent(HANDLE h);
 WINBASEAPI BOOL   WINAPI ResetEvent(HANDLE h);
 WINBASEAPI DWORD  WINAPI WaitForSingleObject(HANDLE h, DWORD ms);
+WINBASEAPI DWORD  WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, DWORD ms);
+WINBASEAPI HANDLE WINAPI CreateSemaphoreA(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCSTR name);
+WINBASEAPI BOOL   WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev);
+WINBASEAPI HANDLE WINAPI CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCSTR name);
+WINBASEAPI BOOL   WINAPI ReleaseMutex(HANDLE h);
 WINBASEAPI DWORD  WINAPI TlsAlloc(void);
 WINBASEAPI BOOL   WINAPI TlsFree(DWORD i);
 WINBASEAPI LPVOID WINAPI TlsGetValue(DWORD i);

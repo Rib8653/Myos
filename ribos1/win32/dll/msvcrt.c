@@ -3103,11 +3103,30 @@ CRT int timespec_get(void *ts, int base)
 CRT int _timespec64_get(void *ts, int base) { return timespec_get(ts, base); }
 CRT void _sleep(unsigned long ms) { Sleep(ms); }
 
-/* threads: there is one */
-CRT uintptr_t _beginthreadex(void *sec, unsigned stack, void *fn, void *arg, unsigned flags, unsigned *id) { err_no = 11; return 0; }
-CRT uintptr_t _beginthread(void *fn, unsigned stack, void *arg) { err_no = 11; return (uintptr_t)-1; }
-CRT void _endthreadex(unsigned code) { ExitProcess(code); }
-CRT void _endthread(void) { ExitProcess(0); }
+/* threads, through kernel32 */
+CRT uintptr_t _beginthreadex(void *sec, unsigned stack, void *fn, void *arg, unsigned flags, unsigned *id)
+{
+    DWORD tid;
+    HANDLE h = CreateThread(sec, stack, (LPTHREAD_START_ROUTINE)fn, arg, flags, &tid);
+    if (!h) {
+        err_no = 11;                        /* EAGAIN */
+        return 0;
+    }
+    if (id)
+        *id = tid;
+    return (uintptr_t)h;
+}
+CRT uintptr_t _beginthread(void *fn, unsigned stack, void *arg)
+{
+    /* a void function: its result is ignored, which the calling convention allows */
+    uintptr_t h = _beginthreadex(NULL, stack, fn, arg, 0, NULL);
+    if (!h)
+        return (uintptr_t)-1;
+    CloseHandle((HANDLE)h);
+    return h;
+}
+CRT void _endthreadex(unsigned code) { ExitThread(code); }
+CRT void _endthread(void) { ExitThread(0); }
 CRT int _getpid(void) { return (int)GetCurrentProcessId(); }
 CRT unsigned long __threadid(void) { return GetCurrentThreadId(); }
 CRT uintptr_t __threadhandle(void) { return (uintptr_t)GetCurrentThread(); }

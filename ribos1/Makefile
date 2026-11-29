@@ -341,6 +341,7 @@ test-windows: $(TARGET)
 	python3 tools/qemu-test.py --arch arm64 --script tools/test-windows.txt $(TARGET) $(OUT)/test-windows
 	grep -q "WinHello.exe (pid [0-9]*) ended, code 0" $(OUT)/test-windows/serial.log
 	grep -q "started Snake.exe" $(OUT)/test-windows/serial.log
+	grep -q "Threads.exe (pid [0-9]*) ended, code 0" $(OUT)/test-windows/serial.log
 	grep -q "started Win32 Demo.exe" $(OUT)/test-windows/serial.log
 	! grep -q "crashed" $(OUT)/test-windows/serial.log
 

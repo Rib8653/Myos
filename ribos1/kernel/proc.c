@@ -19,7 +19,7 @@
 #include "fs.h"
 #include "pe.h"
 
-#define MAX_PROCS   16
+#define MAX_PROCS   64                  /* programs and their threads */
 #define MAX_PWIN    16
 #define SLICE_MS    10
 #define BUDGET_MS   24              /* per pass of the event loop */
@@ -72,15 +72,43 @@ struct proc {
     bool box_pending;
     uint64_t pe_start;              /* the ribos_pe_start_t the loader made */
     uint64_t x64_end, x64_enter;    /* an x64 program: its code, and the emulator */
+    /* threads: a thread is a proc_t that shares its leader's memory, windows,
+     * events and console; it has its own registers and waits */
+    proc_t *leader;
+    bool thread_exit;
 };
+
+#define LEADER(p) ((p)->leader ? (p)->leader : (p))
 
 static proc_t *procs[MAX_PROCS];
 static int nprocs, next_pid = 100, rr;
 static proc_t *current;
 static uint32_t cpu_total;
 
-int proc_count(void) { return nprocs; }
-proc_t *proc_get(int i) { return i >= 0 && i < nprocs ? procs[i] : NULL; }
+/* programs, not counting their extra threads */
+int proc_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < nprocs; i++)
+        n += !procs[i]->leader;
+    return n;
+}
+
+proc_t *proc_get(int i)
+{
+    for (int k = 0; k < nprocs; k++)
+        if (!procs[k]->leader && i-- == 0)
+            return procs[k];
+    return NULL;
+}
+
+static int thread_count(proc_t *p)
+{
+    int n = 1;
+    for (int i = 0; i < nprocs; i++)
+        n += procs[i]->leader == p && procs[i]->state != P_DEAD;
+    return n;
+}
 uint32_t proc_cpu_ms_total(void) { return cpu_total; }
 
 static bool alive(proc_t *p)
@@ -260,9 +288,11 @@ static proc_t *spawn_pe(const char *name, file_t *f, const char *args, window_t 
     pe_result_t r;
     if (!pe_load(pl, (uint8_t *)p->mem, RIBOS_USER_BASE, p->size, args, next_pid, top, &r, err, sizeof err)) {
         pe_plan_free(pl);
-        arch_as_destroy(p->as);
-        pe_free_missing(p->missing, p->nmissing);
-        kfree(p->raw);
+        if (!p->leader) {                       /* threads share their leader's memory */
+            arch_as_destroy(p->as);
+            pe_free_missing(p->missing, p->nmissing);
+            kfree(p->raw);
+        }
         kfree(p);
         fail(name, err);
         return NULL;
@@ -609,7 +639,7 @@ static int64_t sys_list(proc_t *p, const char *path, char *buf, uint64_t max)
 /* ARM64 code jumped into an x64 program's code: on to the emulator */
 bool proc_exec_fault(uint64_t pc, uint64_t *to)
 {
-    proc_t *p = current;
+    proc_t *p = current ? LEADER(current) : NULL;
     if (!p || !p->x64_enter || pc < RIBOS_USER_BASE || pc >= p->x64_end)
         return false;
     *to = p->x64_enter;
@@ -618,7 +648,7 @@ bool proc_exec_fault(uint64_t pc, uint64_t *to)
 
 int proc_syscall(uint64_t nr, uint64_t *a)
 {
-    proc_t *p = current;
+    proc_t *t = current, *p = t ? LEADER(t) : NULL;     /* the thread, and its process */
     if (!p)
         return SYSCALL_EXIT;
     int64_t r = -1;
@@ -643,17 +673,17 @@ int proc_syscall(uint64_t nr, uint64_t *a)
         if (a[0] != 0 || !uptr(p, a[1], a[2]) || !a[2])
             break;
         console_of(p);
-        p->read_ptr = a[1];
-        p->read_max = a[2];
-        p->state = P_WAIT_INPUT;
+        t->read_ptr = a[1];
+        t->read_max = a[2];
+        t->state = P_WAIT_INPUT;
         return SYSCALL_BLOCK;
     case SYS_TIME_MS:
         r = timer_ms();
         break;
     case SYS_SLEEP:
-        p->wake_at = timer_ms() + (uint32_t)MIN(a[0], 86400000ULL);
-        p->state = P_SLEEP;
-        arch_frame_set_result(p->frame, 0);
+        t->wake_at = timer_ms() + (uint32_t)MIN(a[0], 86400000ULL);
+        t->state = P_SLEEP;
+        arch_frame_set_result(t->frame, 0);
         a[0] = 0;
         return SYSCALL_BLOCK;
     case SYS_LOCALTIME: {
@@ -771,12 +801,12 @@ int proc_syscall(uint64_t nr, uint64_t *a)
         break;
     }
     case SYS_MSGBOX: {
-        if (!ustr(p, a[0], p->box_title, sizeof p->box_title) || !ustr(p, a[1], p->box_text, sizeof p->box_text))
+        if (!ustr(p, a[0], t->box_title, sizeof t->box_title) || !ustr(p, a[1], t->box_text, sizeof t->box_text))
             break;
-        p->box_type = (int)a[2];
-        p->box_pending = true;
-        p->box_result = 0;
-        p->state = P_WAIT_DIALOG;
+        t->box_type = (int)a[2];
+        t->box_pending = true;
+        t->box_result = 0;
+        t->state = P_WAIT_DIALOG;
         return SYSCALL_BLOCK;
     }
     case SYS_MKDIR:
@@ -857,10 +887,10 @@ int proc_syscall(uint64_t nr, uint64_t *a)
             r = 0;
             break;
         }
-        p->wait_ptr = a[0];
-        p->timed = timeout > 0;
-        p->wake_at = timer_ms() + (uint32_t)MIN((uint64_t)MAX(timeout, 0), 86400000ULL);
-        p->state = P_WAIT_EVENT;
+        t->wait_ptr = a[0];
+        t->timed = timeout > 0;
+        t->wake_at = timer_ms() + (uint32_t)MIN((uint64_t)MAX(timeout, 0), 86400000ULL);
+        t->state = P_WAIT_EVENT;
         return SYSCALL_BLOCK;
     }
     case SYS_FILE_READ: {
@@ -907,6 +937,45 @@ int proc_syscall(uint64_t nr, uint64_t *a)
         }
         break;
     }
+    case SYS_THREAD_CREATE: {
+        if (nprocs >= MAX_PROCS || !p->windows)
+            break;
+        proc_t *n = kzalloc(sizeof *n);
+        if (!n)
+            break;
+        n->leader = p;
+        n->as = p->as;
+        n->mem = p->mem;
+        n->size = p->size;
+        n->windows = true;
+        n->pid = next_pid++;
+        n->state = P_READY;
+        n->last_missing = -1;
+        strlcpy(n->name, p->name, sizeof n->name);
+        arch_frame_init(n->frame, a[0], a[2] & ~15ULL, a[1], 0);
+        arch_frame_set_reg(n->frame, 18, a[3]);
+        procs[nprocs++] = n;
+        r = n->pid;
+        break;
+    }
+    case SYS_THREAD_EXIT:
+        if (t == p) {                           /* the first thread: the process ends */
+            p->exit_code = 0;
+            return SYSCALL_EXIT;
+        }
+        t->thread_exit = true;
+        return SYSCALL_EXIT;
+    case SYS_YIELD:
+        r = 0;
+        a[0] = 0;
+        return SYSCALL_BLOCK;                   /* still ready: the next slice comes round */
+    case SYS_THREAD_KILL:
+        for (int i = 0; i < nprocs; i++)
+            if (procs[i]->pid == (int)a[0] && procs[i]->leader == p && procs[i] != t) {
+                procs[i]->state = P_DEAD;
+                r = 0;
+            }
+        break;
     case SYS_RUN: {
         char arg[FS_PATH_MAX] = "";
         if (!ustr(p, a[0], s1, sizeof s1) || (a[1] && !ustr(p, a[1], arg, sizeof arg)))
@@ -929,6 +998,21 @@ int proc_syscall(uint64_t nr, uint64_t *a)
 
 static void finish(proc_t *p, bool crashed)
 {
+    if (p->leader) {                            /* a thread */
+        if (crashed || !p->thread_exit) {       /* a crash (or ExitProcess) takes the whole program */
+            p->state = P_DEAD;
+            if (p->leader->state != P_DEAD) {
+                p->leader->exit_code = p->exit_code;
+                finish(p->leader, crashed);
+            }
+            return;
+        }
+        p->state = P_DEAD;
+        return;
+    }
+    for (int i = 0; i < nprocs; i++)            /* its other threads end with it */
+        if (procs[i]->leader == p)
+            procs[i]->state = P_DEAD;
     for (int i = 0; i < MAX_PWIN; i++) {
         pwin_t *pw = p->wins[i];
         if (!pw)
@@ -1025,7 +1109,7 @@ static void wake(proc_t *p, uint32_t now)
         break;
     case P_WAIT_EVENT: {
         ribos_event_t *e = uptr(p, p->wait_ptr, sizeof *e);
-        if (e && pop(p, e)) {
+        if (e && pop(LEADER(p), e)) {
             arch_frame_set_result(p->frame, 1);
             p->state = P_READY;
         } else if (p->timed && (int32_t)(now - p->wake_at) >= 0) {
@@ -1042,22 +1126,24 @@ static void wake(proc_t *p, uint32_t now)
             p->state = P_READY;
         }
         break;
-    case P_WAIT_INPUT:
-        if (p->inready) {
+    case P_WAIT_INPUT: {
+        proc_t *l = LEADER(p);                  /* the console belongs to the process */
+        if (l->inready) {
             char *buf = uptr(p, p->read_ptr, p->read_max);
-            int n = MIN((uint64_t)p->inlen, p->read_max);
+            int n = MIN((uint64_t)l->inlen, p->read_max);
             if (buf)
-                memcpy(buf, p->in, n);
-            memmove(p->in, p->in + n, p->inlen - n);
-            p->inlen -= n;
-            p->inready = p->inlen > 0;
+                memcpy(buf, l->in, n);
+            memmove(l->in, l->in + n, l->inlen - n);
+            l->inlen -= n;
+            l->inready = l->inlen > 0;
             arch_frame_set_result(p->frame, buf ? n : -1);
             p->state = P_READY;
-        } else if (!p->console) {
+        } else if (!l->console) {
             arch_frame_set_result(p->frame, 0);         /* end of input */
             p->state = P_READY;
         }
         break;
+    }
     }
 }
 
@@ -1078,7 +1164,7 @@ void proc_schedule(void)
         uint32_t t0 = timer_ms();
         int reason = arch_user_run(p->as, p->frame, SLICE_MS);
         uint32_t spent = timer_ms() - t0;
-        p->cpu_ms += spent;
+        LEADER(p)->cpu_ms += spent;
         cpu_total += spent;
         current = NULL;
         if (reason == USER_EXITED)
@@ -1112,6 +1198,7 @@ void proc_info(proc_t *p, proc_info_t *out)
     out->state = state_names[CLAMP(p->state, 0, 5)];
     for (int i = 0; i < MAX_PWIN; i++)
         out->windows += p->wins[i] != NULL;
+    out->threads = thread_count(p);
 }
 
 /* ---- the samples built into the kernel ----------------------------------------------------------------- */

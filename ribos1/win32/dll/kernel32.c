@@ -2,12 +2,19 @@
  * text conversion for Windows programs, done with RibOS system calls.
  *
  * The kernel starts every Windows program in RibStartProcess (below) with
- * a description of what it loaded (ribos_pe_start_t). Programs run as one
- * thread: CreateThread fails, and the locks are there for show. */
+ * a description of what it loaded (ribos_pe_start_t). CreateThread starts
+ * more threads, each with its own TEB in x18 (see "threads" below). */
 #include "w32.h"
 
 static ribos_pe_start_t *start;
-static DWORD last_error;
+/* the last error is per thread: in the TEB, where Windows keeps it */
+#define last_error (*(DWORD *)(teb_ptr() + 0x68))
+static inline uint8_t *teb_ptr(void)
+{
+    uint8_t *t;
+    __asm__("mov %0, x18" : "=r"(t));
+    return t;
+}
 static char cwd[260];                       /* the current folder, as a RibOS path */
 static WCHAR cmdline_w[512];
 
@@ -53,7 +60,7 @@ EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)-1; }
 EXPORT ribos_pe_start_t *WINAPI RibGetStart(void) { return start; }
 EXPORT HANDLE WINAPI GetCurrentThread(void) { return (HANDLE)-2; }
 EXPORT DWORD WINAPI GetCurrentProcessId(void) { return start ? start->pid : 1; }
-EXPORT DWORD WINAPI GetCurrentThreadId(void) { return (start ? start->pid : 1) + 1; }
+EXPORT DWORD WINAPI GetCurrentThreadId(void) { return *(DWORD *)(teb_ptr() + 0x48); }
 EXPORT LPSTR WINAPI GetCommandLineA(void) { return start ? start->cmdline : (LPSTR) ""; }
 EXPORT LPWSTR WINAPI GetCommandLineW(void) { return cmdline_w; }
 EXPORT DWORD WINAPI GetLastError(void) { return last_error; }
@@ -441,7 +448,13 @@ EXPORT DWORD WINAPI ExpandEnvironmentStringsA(LPCSTR src, LPSTR dst, DWORD n)
 
 /* ---- time ------------------------------------------------------------------------ */
 
-EXPORT void WINAPI Sleep(DWORD ms) { SYS1(SYS_SLEEP, ms == INFINITE ? 86400000u : ms); }
+EXPORT void WINAPI Sleep(DWORD ms)
+{
+    if (ms == 0)
+        SYS0(SYS_YIELD);
+    else
+        SYS1(SYS_SLEEP, ms == INFINITE ? 86400000u : ms);
+}
 EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL alertable) { Sleep(ms); return 0; }
 EXPORT DWORD WINAPI GetTickCount(void) { return (DWORD)SYS0(SYS_TIME_MS); }
 EXPORT ULONGLONG WINAPI GetTickCount64(void) { return (ULONGLONG)(uint32_t)SYS0(SYS_TIME_MS); }
@@ -716,83 +729,76 @@ EXPORT BOOL WINAPI GlobalMemoryStatusEx(LPMEMORYSTATUSEX m)
     return TRUE;
 }
 
-/* ---- locks, events and threads (there is only one thread) ---------------------------- */
+/* ---- threads, locks and events ---------------------------------------------------------
+ * Each thread has its own TEB (x18), stack and registers; the kernel runs
+ * them in turn (SYS_THREAD_CREATE). Waiting is done here: a wait checks its
+ * object and, if it isn't ready, yields to other threads and checks again.
+ * Locks are taken with the processor's atomic instructions. */
 
-EXPORT void WINAPI InitializeCriticalSection(LPCRITICAL_SECTION cs) { w_memset(cs, 0, sizeof *cs); }
-EXPORT BOOL WINAPI InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD n) { InitializeCriticalSection(cs); return TRUE; }
-EXPORT BOOL WINAPI InitializeCriticalSectionEx(LPCRITICAL_SECTION cs, DWORD n, DWORD f) { InitializeCriticalSection(cs); return TRUE; }
-EXPORT void WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs) { cs->RecursionCount++; }
-EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { cs->RecursionCount++; return TRUE; }
-EXPORT void WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs) { cs->RecursionCount--; }
-EXPORT void WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs) { }
-EXPORT void WINAPI InitializeSRWLock(PSRWLOCK l) { l->Ptr = 0; }
-EXPORT void WINAPI AcquireSRWLockExclusive(PSRWLOCK l) { }
-EXPORT void WINAPI ReleaseSRWLockExclusive(PSRWLOCK l) { }
-EXPORT void WINAPI AcquireSRWLockShared(PSRWLOCK l) { }
-EXPORT void WINAPI ReleaseSRWLockShared(PSRWLOCK l) { }
-EXPORT BOOLEAN WINAPI TryAcquireSRWLockExclusive(PSRWLOCK l) { return TRUE; }
-EXPORT void WINAPI InitializeConditionVariable(PCONDITION_VARIABLE c) { c->Ptr = 0; }
-EXPORT void WINAPI WakeConditionVariable(PCONDITION_VARIABLE c) { }
-EXPORT void WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE c) { }
-EXPORT BOOL WINAPI SleepConditionVariableSRW(PCONDITION_VARIABLE c, PSRWLOCK l, DWORD ms, ULONG f) { Sleep(ms == INFINITE ? 10 : ms); return FALSE; }
-EXPORT BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE c, LPCRITICAL_SECTION cs, DWORD ms) { Sleep(ms == INFINITE ? 10 : ms); return FALSE; }
-typedef struct { void *Ptr; } INIT_ONCE;
-EXPORT BOOL WINAPI InitOnceExecuteOnce(INIT_ONCE *once, BOOL (WINAPI *fn)(INIT_ONCE *, void *, void **), void *param, void **ctx)
+#define TEB_SIZE    8192
+#define TEB_TLS     0x1480                  /* TlsSlots[64] */
+#define TEB_TLS_EXT 0x1780                  /* TlsExpansionSlots: 64 more */
+#define TEB_THREAD  0x1F08                  /* RibOS: this thread's thread_t (NULL: the first thread) */
+
+
+typedef struct {
+    LPTHREAD_START_ROUTINE fn;
+    LPVOID arg;
+    volatile LONG done, suspended;
+    DWORD code, id;
+    int64_t kernel_id;
+} thread_t;
+
+static void yield(void) { SYS0(SYS_YIELD); }
+
+/* wait a little: other threads first, then a millisecond's sleep after a while */
+static void backoff(int *spins)
 {
-    if (once->Ptr)
-        return TRUE;
-    once->Ptr = (void *)1;
-    return fn(once, param, ctx);
-}
-EXPORT BOOL WINAPI InitOnceBeginInitialize(INIT_ONCE *once, DWORD flags, BOOL *pending, void **ctx)
-{
-    *pending = once->Ptr == NULL;
-    return TRUE;
-}
-EXPORT BOOL WINAPI InitOnceComplete(INIT_ONCE *once, DWORD flags, void *ctx) { once->Ptr = (void *)1; return TRUE; }
-typedef struct slist { struct slist *next; } SLIST_ENTRY;
-typedef union { struct { SLIST_ENTRY *next; uint64_t depth; }; } SLIST_HEADER;
-EXPORT void WINAPI InitializeSListHead(SLIST_HEADER *h) { w_memset(h, 0, sizeof *h); }
-EXPORT SLIST_ENTRY *WINAPI InterlockedPushEntrySList(SLIST_HEADER *h, SLIST_ENTRY *e)
-{
-    SLIST_ENTRY *old = h->next;
-    e->next = old;
-    h->next = e;
-    h->depth++;
-    return old;
-}
-EXPORT SLIST_ENTRY *WINAPI InterlockedPopEntrySList(SLIST_HEADER *h)
-{
-    SLIST_ENTRY *e = h->next;
-    if (e) {
-        h->next = e->next;
-        h->depth--;
-    }
-    return e;
-}
-EXPORT SLIST_ENTRY *WINAPI InterlockedFlushSList(SLIST_HEADER *h)
-{
-    SLIST_ENTRY *e = h->next;
-    h->next = NULL;
-    h->depth = 0;
-    return e;
+    if (++*spins < 20)
+        yield();
+    else
+        Sleep(1);
 }
 
-/* handles: files, searches, events */
-enum { H_FREE, H_FILE, H_FIND, H_EVENT, H_MUTEX, H_PROCESS };
+EXPORT void WINAPI ExitThread(DWORD code)
+{
+    thread_t *th = *(thread_t **)(teb_ptr() + TEB_THREAD);
+    if (!th)
+        ExitProcess(code);                  /* the first thread */
+    th->code = code;
+    __atomic_store_n(&th->done, 1, __ATOMIC_RELEASE);
+    for (;;)
+        SYS0(SYS_THREAD_EXIT);
+}
+
+EXPORT void WINAPI RibThreadStart(thread_t *th)
+{
+    int spins = 0;
+    while (__atomic_load_n(&th->suspended, __ATOMIC_ACQUIRE))
+        backoff(&spins);
+    ExitThread(th->fn(th->arg));
+}
+
+/* handles: files, searches, events, mutexes, semaphores, threads */
+enum { H_FREE, H_FILE, H_FIND, H_EVENT, H_MUTEX, H_PROCESS, H_SEMAPHORE, H_THREAD };
 typedef struct {
     int type;
     char path[260];
     char *data;
     uint32_t size, cap, pos;
     BOOL write, dirty;
-    BOOL signaled, manual;
-    char *list;                         /* a search: names, one per line */
+    volatile LONG signaled;
+    BOOL manual;
+    volatile DWORD owner;                   /* a mutex: the thread holding it */
+    LONG recursion, count, max;             /* recursion: mutexes; count, max: semaphores */
+    thread_t *thread;
+    char *list;                             /* a search: names, one per line */
     int lpos;
     char pattern[64], dir[260];
 } hobj_t;
-#define MAX_HANDLES 64
+#define MAX_HANDLES 128
 static hobj_t handles[MAX_HANDLES];
+static volatile LONG handle_lock;
 #define H_BASE 0x1000
 #define STDIN_H  ((HANDLE)0x10)
 #define STDOUT_H ((HANDLE)0x14)
@@ -809,22 +815,276 @@ static hobj_t *hget(HANDLE h, int type)
 
 static HANDLE hnew(int type, hobj_t **out)
 {
+    int spins = 0;
+    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
+        backoff(&spins);
+    HANDLE h = NULL;
+    *out = NULL;
     for (int i = 0; i < MAX_HANDLES; i++)
         if (!handles[i].type) {
             w_memset(&handles[i], 0, sizeof handles[i]);
             handles[i].type = type;
             *out = &handles[i];
-            return (HANDLE)(uint64_t)(H_BASE + 4 * i);
+            h = (HANDLE)(uint64_t)(H_BASE + 4 * i);
+            break;
         }
-    *out = NULL;
-    return NULL;
+    __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE);
+    return h;
 }
 
 EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T stack, LPTHREAD_START_ROUTINE fn, LPVOID arg,
                                   DWORD flags, LPDWORD id)
 {
-    last_error = ERROR_NOT_SUPPORTED;
-    return NULL;
+    stack = stack < 64 * 1024 ? 256 * 1024 : (stack + 4095) & ~(SIZE_T)4095;
+    uint8_t *mem = VirtualAlloc(NULL, stack + TEB_SIZE + sizeof(thread_t), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!mem) {
+        last_error = ERROR_NOT_ENOUGH_MEMORY;
+        return NULL;
+    }
+    uint8_t *teb = mem + stack, *mine = teb_ptr();
+    thread_t *th = (thread_t *)(teb + TEB_SIZE);
+    w_memset(teb, 0, TEB_SIZE);
+    /* the new TEB: like this thread's, with its own stack, id and slots */
+    uint64_t v;
+    v = (uint64_t)teb;           w_memcpy(teb + 0x30, &v, 8);
+    v = (uint64_t)(mem + stack); w_memcpy(teb + 0x08, &v, 8);
+    v = (uint64_t)mem;           w_memcpy(teb + 0x10, &v, 8);
+    w_memcpy(teb + 0x40, mine + 0x40, 8);           /* the process id */
+    w_memcpy(teb + 0x58, mine + 0x58, 8);           /* static TLS: shared with the first thread */
+    w_memcpy(teb + 0x60, mine + 0x60, 8);           /* the PEB */
+    th->fn = fn;
+    th->arg = arg;
+    th->suspended = (flags & CREATE_SUSPENDED) != 0;
+    *(thread_t **)(teb + TEB_THREAD) = th;
+    hobj_t *o;
+    HANDLE h = hnew(H_THREAD, &o);
+    if (!h) {
+        VirtualFree(mem, 0, MEM_RELEASE);
+        last_error = ERROR_TOO_MANY_OPEN_FILES;
+        return NULL;
+    }
+    o->thread = th;
+    int64_t kid = SYS4(SYS_THREAD_CREATE, RibThreadStart, th, mem + stack - 64, teb);
+    if (kid < 0) {
+        o->type = H_FREE;
+        VirtualFree(mem, 0, MEM_RELEASE);
+        last_error = ERROR_NOT_ENOUGH_MEMORY;
+        return NULL;
+    }
+    th->kernel_id = kid;
+    th->id = 0x10000 + (DWORD)kid;                  /* unlike the first thread's (pid + 1) */
+    v = th->id;
+    w_memcpy(teb + 0x48, &v, 8);
+    if (id)
+        *id = th->id;
+    return h;
+}
+
+EXPORT DWORD WINAPI ResumeThread(HANDLE h)
+{
+    hobj_t *o = hget(h, H_THREAD);
+    if (!o)
+        return (DWORD)-1;
+    return __atomic_exchange_n(&o->thread->suspended, 0, __ATOMIC_RELEASE);
+}
+EXPORT DWORD WINAPI SuspendThread(HANDLE h) { return hget(h, H_THREAD) ? 0 : (DWORD)-1; }
+EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
+{
+    hobj_t *o = hget(h, H_THREAD);
+    if (!o || SYS1(SYS_THREAD_KILL, o->thread->kernel_id) < 0)
+        return FALSE;
+    o->thread->code = code;
+    __atomic_store_n(&o->thread->done, 1, __ATOMIC_RELEASE);
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetExitCodeThread(HANDLE h, LPDWORD code)
+{
+    hobj_t *o = hget(h, H_THREAD);
+    if (!o)
+        return FALSE;
+    *code = o->thread->done ? o->thread->code : STILL_ACTIVE;
+    return TRUE;
+}
+EXPORT DWORD WINAPI GetThreadId(HANDLE h)
+{
+    hobj_t *o = hget(h, H_THREAD);
+    return o ? o->thread->id : h == (HANDLE)-2 ? GetCurrentThreadId() : 0;
+}
+EXPORT BOOL WINAPI SetThreadPriority(HANDLE h, int p) { return TRUE; }
+EXPORT int WINAPI GetThreadPriority(HANDLE h) { return 0; }
+EXPORT BOOL WINAPI SwitchToThread(void) { yield(); return TRUE; }
+
+/* critical sections: OwningThread holds the owner's id */
+EXPORT void WINAPI InitializeCriticalSection(LPCRITICAL_SECTION cs) { w_memset(cs, 0, sizeof *cs); }
+EXPORT BOOL WINAPI InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD n) { InitializeCriticalSection(cs); return TRUE; }
+EXPORT BOOL WINAPI InitializeCriticalSectionEx(LPCRITICAL_SECTION cs, DWORD n, DWORD f) { InitializeCriticalSection(cs); return TRUE; }
+EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs)
+{
+    uintptr_t me = GetCurrentThreadId(), none = 0;
+    if ((uintptr_t)cs->OwningThread == me) {
+        cs->RecursionCount++;
+        return TRUE;
+    }
+    if (!__atomic_compare_exchange_n((uintptr_t *)&cs->OwningThread, &none, me, false, __ATOMIC_ACQUIRE,
+                                     __ATOMIC_RELAXED))
+        return FALSE;
+    cs->RecursionCount = 1;
+    return TRUE;
+}
+EXPORT void WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs)
+{
+    int spins = 0;
+    while (!TryEnterCriticalSection(cs))
+        backoff(&spins);
+}
+EXPORT void WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
+{
+    if (--cs->RecursionCount <= 0) {
+        cs->RecursionCount = 0;
+        __atomic_store_n((uintptr_t *)&cs->OwningThread, 0, __ATOMIC_RELEASE);
+    }
+}
+EXPORT void WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs) { }
+
+/* slim reader/writer locks: 0 free, 1 taken (readers take it one at a time too) */
+EXPORT void WINAPI InitializeSRWLock(PSRWLOCK l) { l->Ptr = 0; }
+EXPORT BOOLEAN WINAPI TryAcquireSRWLockExclusive(PSRWLOCK l)
+{
+    uintptr_t none = 0;
+    return __atomic_compare_exchange_n((uintptr_t *)&l->Ptr, &none, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+EXPORT void WINAPI AcquireSRWLockExclusive(PSRWLOCK l)
+{
+    int spins = 0;
+    while (!TryAcquireSRWLockExclusive(l))
+        backoff(&spins);
+}
+EXPORT void WINAPI ReleaseSRWLockExclusive(PSRWLOCK l) { __atomic_store_n((uintptr_t *)&l->Ptr, 0, __ATOMIC_RELEASE); }
+EXPORT BOOLEAN WINAPI TryAcquireSRWLockShared(PSRWLOCK l) { return TryAcquireSRWLockExclusive(l); }
+EXPORT void WINAPI AcquireSRWLockShared(PSRWLOCK l) { AcquireSRWLockExclusive(l); }
+EXPORT void WINAPI ReleaseSRWLockShared(PSRWLOCK l) { ReleaseSRWLockExclusive(l); }
+
+/* condition variables: a counter that every wake bumps; sleepers wait for it to move */
+EXPORT void WINAPI InitializeConditionVariable(PCONDITION_VARIABLE c) { c->Ptr = 0; }
+EXPORT void WINAPI WakeConditionVariable(PCONDITION_VARIABLE c) { __atomic_add_fetch((uintptr_t *)&c->Ptr, 1, __ATOMIC_RELEASE); }
+EXPORT void WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE c) { WakeConditionVariable(c); }
+static BOOL cv_wait(PCONDITION_VARIABLE c, DWORD ms, uintptr_t seq)
+{
+    DWORD start = GetTickCount();
+    int spins = 0;
+    while (__atomic_load_n((uintptr_t *)&c->Ptr, __ATOMIC_ACQUIRE) == seq) {
+        if (ms != INFINITE && GetTickCount() - start >= ms) {
+            last_error = ERROR_TIMEOUT;
+            return FALSE;
+        }
+        backoff(&spins);
+    }
+    return TRUE;
+}
+EXPORT BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE c, LPCRITICAL_SECTION cs, DWORD ms)
+{
+    uintptr_t seq = __atomic_load_n((uintptr_t *)&c->Ptr, __ATOMIC_ACQUIRE);
+    LeaveCriticalSection(cs);
+    BOOL ok = cv_wait(c, ms, seq);
+    EnterCriticalSection(cs);
+    return ok;
+}
+EXPORT BOOL WINAPI SleepConditionVariableSRW(PCONDITION_VARIABLE c, PSRWLOCK l, DWORD ms, ULONG f)
+{
+    uintptr_t seq = __atomic_load_n((uintptr_t *)&c->Ptr, __ATOMIC_ACQUIRE);
+    ReleaseSRWLockExclusive(l);
+    BOOL ok = cv_wait(c, ms, seq);
+    AcquireSRWLockExclusive(l);
+    return ok;
+}
+
+/* one-time initialisation: 0 not yet, 1 running, 2 done */
+typedef struct { void *Ptr; } INIT_ONCE;
+EXPORT BOOL WINAPI InitOnceExecuteOnce(INIT_ONCE *once, BOOL (WINAPI *fn)(INIT_ONCE *, void *, void **), void *param, void **ctx)
+{
+    uintptr_t *st = (uintptr_t *)&once->Ptr, zero = 0;
+    int spins = 0;
+    for (;;) {
+        if (__atomic_load_n(st, __ATOMIC_ACQUIRE) == 2)
+            return TRUE;
+        if (__atomic_compare_exchange_n(st, &zero, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            BOOL ok = fn(once, param, ctx);
+            __atomic_store_n(st, ok ? 2 : 0, __ATOMIC_RELEASE);
+            return ok;
+        }
+        zero = 0;
+        backoff(&spins);
+    }
+}
+EXPORT BOOL WINAPI InitOnceBeginInitialize(INIT_ONCE *once, DWORD flags, BOOL *pending, void **ctx)
+{
+    uintptr_t *st = (uintptr_t *)&once->Ptr, zero = 0;
+    int spins = 0;
+    for (;;) {
+        if (__atomic_load_n(st, __ATOMIC_ACQUIRE) == 2) {
+            *pending = FALSE;
+            return TRUE;
+        }
+        if (__atomic_compare_exchange_n(st, &zero, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            *pending = TRUE;
+            return TRUE;
+        }
+        zero = 0;
+        backoff(&spins);
+    }
+}
+EXPORT BOOL WINAPI InitOnceComplete(INIT_ONCE *once, DWORD flags, void *ctx)
+{
+    __atomic_store_n((uintptr_t *)&once->Ptr, (flags & 4) ? 0 : 2, __ATOMIC_RELEASE);     /* 4: INIT_ONCE_INIT_FAILED */
+    return TRUE;
+}
+
+/* interlocked operations, for programs built without the compiler's own */
+EXPORT LONG WINAPI InterlockedIncrement(volatile LONG *p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
+EXPORT LONG WINAPI InterlockedDecrement(volatile LONG *p) { return __atomic_sub_fetch(p, 1, __ATOMIC_SEQ_CST); }
+EXPORT LONG WINAPI InterlockedExchange(volatile LONG *p, LONG v) { return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); }
+EXPORT LONG WINAPI InterlockedExchangeAdd(volatile LONG *p, LONG v) { return __atomic_fetch_add(p, v, __ATOMIC_SEQ_CST); }
+EXPORT LONG WINAPI InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp)
+{
+    __atomic_compare_exchange_n(p, &cmp, v, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return cmp;
+}
+
+typedef struct slist { struct slist *next; } SLIST_ENTRY;
+typedef union { struct { SLIST_ENTRY *next; uint64_t depth; }; } SLIST_HEADER;
+static volatile LONG slist_lock;
+static void slist_take(void) { int s = 0; while (__atomic_exchange_n(&slist_lock, 1, __ATOMIC_ACQUIRE)) backoff(&s); }
+static void slist_give(void) { __atomic_store_n(&slist_lock, 0, __ATOMIC_RELEASE); }
+EXPORT void WINAPI InitializeSListHead(SLIST_HEADER *h) { w_memset(h, 0, sizeof *h); }
+EXPORT SLIST_ENTRY *WINAPI InterlockedPushEntrySList(SLIST_HEADER *h, SLIST_ENTRY *e)
+{
+    slist_take();
+    SLIST_ENTRY *old = h->next;
+    e->next = old;
+    h->next = e;
+    h->depth++;
+    slist_give();
+    return old;
+}
+EXPORT SLIST_ENTRY *WINAPI InterlockedPopEntrySList(SLIST_HEADER *h)
+{
+    slist_take();
+    SLIST_ENTRY *e = h->next;
+    if (e) {
+        h->next = e->next;
+        h->depth--;
+    }
+    slist_give();
+    return e;
+}
+EXPORT SLIST_ENTRY *WINAPI InterlockedFlushSList(SLIST_HEADER *h)
+{
+    slist_take();
+    SLIST_ENTRY *e = h->next;
+    h->next = NULL;
+    h->depth = 0;
+    slist_give();
+    return e;
 }
 
 EXPORT HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL initial, LPCSTR name)
@@ -845,61 +1105,191 @@ EXPORT HANDLE WINAPI CreateEventExW(LPSECURITY_ATTRIBUTES sa, LPCWSTR name, DWOR
 {
     return CreateEventA(sa, (flags & 1) != 0, (flags & 2) != 0, NULL);
 }
-EXPORT BOOL WINAPI SetEvent(HANDLE h) { hobj_t *o = hget(h, H_EVENT); if (o) o->signaled = TRUE; return o != NULL; }
-EXPORT BOOL WINAPI ResetEvent(HANDLE h) { hobj_t *o = hget(h, H_EVENT); if (o) o->signaled = FALSE; return o != NULL; }
+EXPORT BOOL WINAPI SetEvent(HANDLE h) { hobj_t *o = hget(h, H_EVENT); if (o) __atomic_store_n(&o->signaled, 1, __ATOMIC_RELEASE); return o != NULL; }
+EXPORT BOOL WINAPI ResetEvent(HANDLE h) { hobj_t *o = hget(h, H_EVENT); if (o) __atomic_store_n(&o->signaled, 0, __ATOMIC_RELEASE); return o != NULL; }
 EXPORT HANDLE WINAPI CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCSTR name)
 {
     hobj_t *o;
-    return hnew(H_MUTEX, &o);
+    HANDLE h = hnew(H_MUTEX, &o);
+    if (o && owner) {
+        o->owner = GetCurrentThreadId();
+        o->recursion = 1;
+    }
+    return h;
 }
 EXPORT HANDLE WINAPI CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCWSTR name) { return CreateMutexA(sa, owner, NULL); }
-EXPORT BOOL WINAPI ReleaseMutex(HANDLE h) { return TRUE; }
+EXPORT BOOL WINAPI ReleaseMutex(HANDLE h)
+{
+    hobj_t *o = hget(h, H_MUTEX);
+    if (!o || o->owner != GetCurrentThreadId()) {
+        last_error = ERROR_NOT_OWNER;
+        return FALSE;
+    }
+    if (--o->recursion == 0)
+        __atomic_store_n(&o->owner, 0, __ATOMIC_RELEASE);
+    return TRUE;
+}
 EXPORT HANDLE WINAPI CreateSemaphoreA(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCSTR name)
 {
     hobj_t *o;
-    return hnew(H_MUTEX, &o);
+    HANDLE h = hnew(H_SEMAPHORE, &o);
+    if (o) {
+        o->count = init;
+        o->max = max;
+    }
+    return h;
 }
 EXPORT HANDLE WINAPI CreateSemaphoreW(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCWSTR name) { return CreateSemaphoreA(sa, init, max, NULL); }
-EXPORT BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev) { return TRUE; }
-
-EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms)
+EXPORT BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
 {
-    hobj_t *o = hget(h, H_EVENT);
+    hobj_t *o = hget(h, H_SEMAPHORE);
     if (!o)
-        return hget(h, -1) ? WAIT_OBJECT_0 : WAIT_FAILED;
-    if (o->signaled) {
-        if (!o->manual)
-            o->signaled = FALSE;
-        return WAIT_OBJECT_0;
-    }
-    Sleep(ms == INFINITE ? 50 : ms);        /* nothing else can set it */
-    return WAIT_TIMEOUT;
+        return FALSE;
+    LONG old = __atomic_load_n(&o->count, __ATOMIC_ACQUIRE);
+    do {
+        if (old + n > o->max) {
+            last_error = ERROR_TOO_MANY_POSTS;
+            return FALSE;
+        }
+    } while (!__atomic_compare_exchange_n(&o->count, &old, old + n, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    if (prev)
+        *prev = old;
+    return TRUE;
 }
-EXPORT DWORD WINAPI WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL a) { return WaitForSingleObject(h, ms); }
+
+/* is the object ready? if so, take it (an auto-reset event, a mutex, a semaphore) */
+static int try_take(HANDLE h)
+{
+    if (h == (HANDLE)-1 || h == (HANDLE)-2)
+        return 0;                               /* this process or thread: never signaled */
+    hobj_t *o = hget(h, -1);
+    if (!o)
+        return -1;
+    LONG one = 1;
+    switch (o->type) {
+    case H_THREAD:
+        return __atomic_load_n(&o->thread->done, __ATOMIC_ACQUIRE) != 0;
+    case H_EVENT:
+        if (o->manual)
+            return __atomic_load_n(&o->signaled, __ATOMIC_ACQUIRE) != 0;
+        return __atomic_compare_exchange_n(&o->signaled, &one, 0, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+    case H_MUTEX: {
+        DWORD me = GetCurrentThreadId(), none = 0;
+        if (o->owner == me || __atomic_compare_exchange_n(&o->owner, &none, me, false, __ATOMIC_ACQUIRE,
+                                                          __ATOMIC_RELAXED)) {
+            o->recursion++;
+            return 1;
+        }
+        return 0;
+    }
+    case H_SEMAPHORE: {
+        LONG c = __atomic_load_n(&o->count, __ATOMIC_ACQUIRE);
+        while (c > 0)
+            if (__atomic_compare_exchange_n(&o->count, &c, c - 1, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE))
+                return 1;
+        return 0;
+    }
+    default:
+        return 1;                               /* files and the like are always "signaled" */
+    }
+}
+
 EXPORT DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, DWORD ms)
 {
-    for (DWORD i = 0; i < n; i++)
-        if (WaitForSingleObject(h[i], 0) == WAIT_OBJECT_0)
-            return WAIT_OBJECT_0 + i;
-    Sleep(ms == INFINITE ? 50 : ms);
-    return WAIT_TIMEOUT;
+    DWORD start = GetTickCount();
+    int spins = 0;
+    if (!n || n > 64) {
+        last_error = ERROR_INVALID_PARAMETER;
+        return WAIT_FAILED;
+    }
+    for (;;) {
+        if (all) {
+            /* all at once: only take them when every one is ready (threads and events checked first) */
+            BOOL ready = TRUE;
+            for (DWORD i = 0; i < n && ready; i++) {
+                hobj_t *o = hget(h[i], -1);
+                if (!o && h[i] != (HANDLE)-1 && h[i] != (HANDLE)-2)
+                    return WAIT_FAILED;
+                if (o && o->type == H_THREAD)
+                    ready = o->thread->done != 0;
+                else if (o && o->type == H_EVENT)
+                    ready = o->signaled != 0;
+                else if (o && o->type == H_SEMAPHORE)
+                    ready = o->count > 0;
+                else if (o && o->type == H_MUTEX)
+                    ready = !o->owner || o->owner == GetCurrentThreadId();
+            }
+            if (ready) {
+                for (DWORD i = 0; i < n; i++)
+                    try_take(h[i]);
+                return WAIT_OBJECT_0;
+            }
+        } else {
+            for (DWORD i = 0; i < n; i++) {
+                int r = try_take(h[i]);
+                if (r < 0) {
+                    last_error = ERROR_INVALID_HANDLE;
+                    return WAIT_FAILED;
+                }
+                if (r)
+                    return WAIT_OBJECT_0 + i;
+            }
+        }
+        if (ms != INFINITE && GetTickCount() - start >= ms)
+            return WAIT_TIMEOUT;
+        backoff(&spins);
+    }
+}
+EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms) { return WaitForMultipleObjects(1, &h, FALSE, ms); }
+EXPORT DWORD WINAPI WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL a) { return WaitForSingleObject(h, ms); }
+EXPORT DWORD WINAPI WaitForMultipleObjectsEx(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL a)
+{
+    return WaitForMultipleObjects(n, h, all, ms);
 }
 
-static LPVOID tls_slots[128];
-static BOOL tls_used[128];
+/* thread-local storage: 64 slots in each TEB, 64 more in a block it points to */
+static volatile LONG tls_used[128];
 EXPORT DWORD WINAPI TlsAlloc(void)
 {
-    for (int i = 0; i < 128; i++)
-        if (!tls_used[i]) {
-            tls_used[i] = TRUE;
-            tls_slots[i] = NULL;
+    for (int i = 0; i < 128; i++) {
+        LONG zero = 0;
+        if (__atomic_compare_exchange_n(&tls_used[i], &zero, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
             return i;
-        }
+    }
     return TLS_OUT_OF_INDEXES;
 }
-EXPORT BOOL WINAPI TlsFree(DWORD i) { if (i < 128) tls_used[i] = FALSE; return i < 128; }
-EXPORT LPVOID WINAPI TlsGetValue(DWORD i) { last_error = 0; return i < 128 ? tls_slots[i] : NULL; }
-EXPORT BOOL WINAPI TlsSetValue(DWORD i, LPVOID v) { if (i >= 128) return FALSE; tls_slots[i] = v; return TRUE; }
+EXPORT BOOL WINAPI TlsFree(DWORD i) { if (i < 128) tls_used[i] = 0; return i < 128; }
+static LPVOID *tls_slot(DWORD i, BOOL make)
+{
+    uint8_t *t = teb_ptr();
+    if (i < 64)
+        return (LPVOID *)(t + TEB_TLS) + i;
+    LPVOID **ext = (LPVOID **)(t + TEB_TLS_EXT);
+    if (!*ext) {
+        if (!make)
+            return NULL;
+        *ext = VirtualAlloc(NULL, 64 * sizeof(LPVOID), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!*ext)
+            return NULL;
+    }
+    return *ext + (i - 64);
+}
+EXPORT LPVOID WINAPI TlsGetValue(DWORD i)
+{
+    if (i >= 128)
+        return NULL;
+    LPVOID *s = tls_slot(i, FALSE);
+    last_error = 0;
+    return s ? *s : NULL;
+}
+EXPORT BOOL WINAPI TlsSetValue(DWORD i, LPVOID v)
+{
+    LPVOID *s = i < 128 ? tls_slot(i, TRUE) : NULL;
+    if (!s)
+        return FALSE;
+    *s = v;
+    return TRUE;
+}
 EXPORT DWORD WINAPI FlsAlloc(void *cb) { return TlsAlloc(); }
 EXPORT BOOL WINAPI FlsFree(DWORD i) { return TlsFree(i); }
 EXPORT LPVOID WINAPI FlsGetValue(DWORD i) { return TlsGetValue(i); }
@@ -1775,7 +2165,6 @@ EXPORT BOOL WINAPI CreateProcessW(LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTES
 
 EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show) { return run_cmd(NULL, cmd, NULL) ? 32 : 2; }
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE h, LPDWORD code) { if (code) *code = 0; return TRUE; }
-EXPORT BOOL WINAPI GetExitCodeThread(HANDLE h, LPDWORD code) { if (code) *code = 0; return TRUE; }
 
 /* ---- text ------------------------------------------------------------------------------- */
 
