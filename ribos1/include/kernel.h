@@ -53,6 +53,8 @@ void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));  /* se
 void panic(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 
 uint32_t rand32(void);
+void     random_add(const void *data, size_t n);     /* stir events into the key pool */
+void     random_bytes(void *out, size_t n);          /* for keys (lib/random.c) */
 void     srand32(uint32_t seed);
 
 /* the little floating point maths the apps need (lib/math.c) */

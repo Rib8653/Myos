@@ -5,14 +5,14 @@
  * headings, paragraphs, lists, links, bold and fixed-width text, simple
  * tables, horizontal rules, preformatted text and forms (text fields, check
  * boxes and buttons, sent with GET or POST). Images show as their
- * description. Secure (https) pages cannot be opened: there is no TLS yet,
- * so those addresses get a page saying so, with a way round through a
- * reader service. Files that are not web pages are saved in
- * Documents\Downloads.
+ * description. Secure (https) pages go over RibOS's TLS 1.3 (net/tls.c):
+ * encrypted, but the site's certificate is not checked, which the status
+ * bar says. Files that are not web pages are saved in Documents\Downloads.
  *
  * Everything runs from the window's tick: a page loads a little at a time
  * while the rest of RibOS carries on. */
 #include "apps.h"
+#include "tls.h"
 #include "fs.h"
 #include "net.h"
 
@@ -96,6 +96,8 @@ typedef struct {
     uint16_t port;
     uint32_t ip;
     tcp_t *conn;
+    tls_t *tls;                     /* https: the TLS connection (conn is then unused) */
+    bool secure;
     char *post_body;
     char *resp;
     uint32_t resp_len, resp_cap;
@@ -126,6 +128,12 @@ typedef struct {
 enum { P_IDLE, P_RESOLVE, P_CONNECT, P_RECEIVE, P_DONE };
 
 static void navigate(window_t *w, const char *url, bool add_history);
+
+/* the connection, plain or TLS */
+static int c_state(ie_t *ie) { return ie->tls ? tls_state(ie->tls) : tcp_state(ie->conn); }
+static int c_send(ie_t *ie, const void *d, int n) { return ie->tls ? tls_send(ie->tls, d, n) : tcp_send(ie->conn, d, n); }
+static int c_available(ie_t *ie) { return ie->tls ? tls_available(ie->tls) : tcp_available(ie->conn); }
+static int c_recv(ie_t *ie, void *b, int n) { return ie->tls ? tls_recv(ie->tls, b, n) : tcp_recv(ie->conn, b, n); }
 static void show_html(window_t *w, const char *html, uint32_t len, bool text);
 
 /* ---- URLs ---------------------------------------------------------------------------- */
@@ -1140,6 +1148,9 @@ static void stop_loading(ie_t *ie)
     if (ie->conn)
         tcp_close(ie->conn);
     ie->conn = NULL;
+    if (ie->tls)
+        tls_close(ie->tls);
+    ie->tls = NULL;
     if (ie->dns_waiting)
         dns_cancel(ie);
     ie->dns_waiting = false;
@@ -1198,7 +1209,8 @@ static const char home_page[] =
     "<li><a href=\"http://neverssl.com/\">NeverSSL</a></li>"
     "</ul><h3>Good to know</h3><ul>"
     "<li>Pictures are shown as their descriptions, in [brackets].</li>"
-    "<li>Secure pages (addresses starting https://) cannot be opened yet: RibOS has no encryption (TLS).</li>"
+    "<li>Secure pages (https://) are encrypted with TLS 1.3, but Internet Explorer for RibOS doesn't check the "
+    "site's certificate, so it can't tell an impostor from the real site. Don't type passwords into them.</li>"
     "<li>Files that are not web pages, such as programs, are saved in <b>Documents\\Downloads</b>. Windows "
     "programs made for ARM64 run on RibOS.</li>"
     "<li>Backspace goes back, F5 reloads, and Favorites has the places above.</li>"
@@ -1245,6 +1257,7 @@ static void finish_download(window_t *w, const char *ctype, const char *body, ui
 static void response_done(window_t *w)
 {
     ie_t *ie = w->data;
+    const char *cipher = ie->tls ? tls_cipher(ie->tls) : NULL;     /* the connection closes below */
     char *r = ie->resp;
     uint32_t n = ie->resp_len;
     char *end = NULL;
@@ -1341,6 +1354,8 @@ static void response_done(window_t *w)
         update_title(w);
     }
     ksnprintf(ie->status, sizeof ie->status, status >= 400 ? "The server said: error %d" : "Done", status);
+    if (cipher && status < 400)
+        ksnprintf(ie->status, sizeof ie->status, "Done - encrypted (%s), certificate not checked", cipher);
 }
 
 static void fail(window_t *w, const char *what)
@@ -1370,8 +1385,11 @@ static void on_dns(void *ctx, const char *name, bool ok, uint32_t ip)
 static void start_request(window_t *w)
 {
     ie_t *ie = w->data;
-    ie->conn = tcp_connect(ie->ip, ie->port);
-    if (!ie->conn) {
+    if (ie->secure)
+        ie->tls = tls_connect(ie->ip, ie->port, ie->host);
+    else
+        ie->conn = tcp_connect(ie->ip, ie->port);
+    if (!ie->conn && !ie->tls) {
         fail(w, "RibOS could not open a connection.");
         return;
     }
@@ -1402,9 +1420,15 @@ static void tick(window_t *w)
         }
         break;
     case P_CONNECT: {
-        int st = tcp_state(ie->conn);
+        int st = c_state(ie);
         if (st == TCP_ERROR) {
-            fail(w, "The server did not accept the connection.");
+            if (ie->tls) {
+                char m[300];
+                ksnprintf(m, sizeof m, "A secure connection could not be made. %s", tls_error(ie->tls));
+                fail(w, m);
+            } else {
+                fail(w, "The server did not accept the connection.");
+            }
             return;
         }
         if (st == TCP_CONNECTING) {
@@ -1422,9 +1446,9 @@ static void tick(window_t *w)
                            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %u\r\n",
                            (unsigned)strlen(ie->post_body));
         n += ksnprintf(req + n, sizeof req - n, "\r\n");
-        tcp_send(ie->conn, req, n);
+        c_send(ie, req, n);
         if (ie->post_body)
-            tcp_send(ie->conn, ie->post_body, strlen(ie->post_body));
+            c_send(ie, ie->post_body, strlen(ie->post_body));
         ie->phase = P_RECEIVE;
         ie->last_data = now;
         ksnprintf(ie->status, sizeof ie->status, "Waiting for %s...", ie->host);
@@ -1432,7 +1456,7 @@ static void tick(window_t *w)
     }
     case P_RECEIVE: {
         int avail;
-        while ((avail = tcp_available(ie->conn)) > 0) {
+        while ((avail = c_available(ie)) > 0) {
             if (ie->resp_len + avail + 1 > ie->resp_cap) {
                 uint32_t cap = MAX(ie->resp_cap * 2, ie->resp_len + avail + 65536);
                 if (cap > MAX_PAGE + 65536) {
@@ -1447,14 +1471,14 @@ static void tick(window_t *w)
                 ie->resp = nr;
                 ie->resp_cap = cap;
             }
-            ie->resp_len += tcp_recv(ie->conn, ie->resp + ie->resp_len, avail);
+            ie->resp_len += c_recv(ie, ie->resp + ie->resp_len, avail);
             ie->resp[ie->resp_len] = 0;
             ie->last_data = now;
             char size[24];
             format_size(ie->resp_len, size, sizeof size);
             ksnprintf(ie->status, sizeof ie->status, "Opening page %s (%s)...", ie->url, size);
         }
-        int st = tcp_state(ie->conn);
+        int st = c_state(ie);
         /* done when the server closes, or when Content-Length bytes are here */
         bool complete = st == TCP_CLOSED;
         if (!complete && ie->resp) {
@@ -1567,22 +1591,8 @@ static void navigate(window_t *w, const char *url_in, bool add_history)
         show_message(w, "That is not a web address", "<p>Type an address like <tt>http://example.com</tt>.</p>");
         return;
     }
-    if (!strcmp(scheme, "https")) {
-        char body[1400], plain[600], enc[600];
-        ksnprintf(plain, sizeof plain, "http://%s%s", ie->host, ie->path);
-        url_encode(url, enc, sizeof enc);
-        ksnprintf(body, sizeof body,
-                  "<p><tt>%s</tt> is a secure page. Secure pages are encrypted (with TLS), and Internet Explorer "
-                  "for RibOS cannot do that yet.</p><p>What you can try:</p><ul>"
-                  "<li><a href=\"http://frogfind.com/read.php?a=%s\">Read it through FrogFind</a>, which fetches "
-                  "the page and passes on its text (the page then goes through frogfind.com)</li>"
-                  "<li><a href=\"%s\">Try the address without https</a>; some sites still answer</li></ul>",
-                  url, enc, plain);
-        show_message(w, "This is a secure (https) page", body);
-        strlcpy(ie->status, "Secure pages cannot be opened yet", sizeof ie->status);
-        return;
-    }
-    if (strcmp(scheme, "http")) {
+    ie->secure = !strcmp(scheme, "https");
+    if (strcmp(scheme, "http") && !ie->secure) {
         show_message(w, "Internet Explorer cannot open this address",
                      "<p>Only http:// addresses (and about:home) can be opened.</p>");
         return;
@@ -2063,8 +2073,8 @@ static void command(window_t *w, int cmd)
     case CMD_ABOUT:
         wm_message_icon("About Internet Explorer",
                         "Internet Explorer for RibOS 10\n\nA web browser written from scratch for RibOS: HTTP over "
-                        "RibOS's own TCP/IP, and its own HTML layout. Secure (https) pages and pictures are not "
-                        "supported yet.", ICON_IE);
+                        "RibOS's own TCP/IP, TLS 1.3 for https (the site's certificate is not checked), and its "
+                        "own HTML layout. Pictures are not shown yet.", ICON_IE);
         break;
     }
 }

@@ -108,7 +108,7 @@ ifeq ($(ARCH),arm64)
   WIN_SYS_FILES := $(patsubst %,$(WOUT)/drivers/%.sys,$(WIN_DRIVERS))
 endif
 
-.PHONY: all iso run run-iso test test-iso test-install test-windows test-x64 clean programs
+.PHONY: all iso run run-iso test test-iso test-install test-windows test-x64 test-https clean programs
 
 all: $(TARGET)
 
@@ -343,6 +343,17 @@ test-windows: $(TARGET)
 	grep -q "started Snake.exe" $(OUT)/test-windows/serial.log
 	grep -q "started Win32 Demo.exe" $(OUT)/test-windows/serial.log
 	! grep -q "crashed" $(OUT)/test-windows/serial.log
+
+# arm64: Internet Explorer over HTTPS, against a local TLS 1.3 server
+test-https: $(TARGET)
+	@mkdir -p $(OUT)/test-https
+	python3 tools/tls-server.py 8443 $(OUT)/test-https/www 150 > $(OUT)/test-https/server.log 2>&1 &
+	sleep 3
+	python3 tools/qemu-test.py --arch arm64 --script tools/test-https.txt $(TARGET) $(OUT)/test-https
+	grep -q "tls: 10.0.2.2: connected, TLS 1.3" $(OUT)/test-https/serial.log
+	test "$$(grep -c 'GET /' $(OUT)/test-https/server.log)" -ge 2
+	! grep "tls:" $(OUT)/test-https/serial.log | grep -v connected
+	@echo "PASSED: HTTPS pages loaded over TLS 1.3"
 
 test-x64: $(TARGET)
 	python3 tools/qemu-test.py --arch arm64 --script tools/test-x64.txt $(TARGET) $(OUT)/test-x64

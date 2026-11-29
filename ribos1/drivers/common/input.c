@@ -61,6 +61,7 @@ static void push_key(int key)
 
 void input_scancode(uint8_t sc, bool release, bool extended)
 {
+    random_add(&sc, 1);
     if (!maps_ready)
         init_maps();
     sc &= 0x7F;
@@ -135,6 +136,7 @@ bool kbd_get(key_event_t *ev)
 
 void mouse_push(const mouse_packet_t *p)
 {
+    random_add(p, sizeof *p);
     int next = (mq_head + 1) % MQUEUE;
     if (next == mq_tail)
         return;

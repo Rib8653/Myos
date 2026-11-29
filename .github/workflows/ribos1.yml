@@ -61,6 +61,10 @@ jobs:
         if: matrix.arch == 'arm64'
         run: make test-x64
 
+      - name: HTTPS test (Internet Explorer over TLS 1.3, against a local server)
+        if: matrix.arch == 'arm64'
+        run: make test-https
+
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v4
@@ -76,6 +80,7 @@ jobs:
             ribos1/build/${{ matrix.arch }}/test-install/*/*.png
             ribos1/build/${{ matrix.arch }}/test-windows/*.png
             ribos1/build/${{ matrix.arch }}/test-x64/*.png
+            ribos1/build/${{ matrix.arch }}/test-https/*.png
             ribos1/build/${{ matrix.arch }}/win32/*.dll
             ribos1/build/${{ matrix.arch }}/win32/samples/*.exe
             ribos1/build/${{ matrix.arch }}/win32/x64/samples/*.exe

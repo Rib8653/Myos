@@ -126,6 +126,7 @@ void net_rx(netif_t *nif, const uint8_t *frame, uint16_t len)
         return;
     nif->rx_packets++;
     nif->rx_bytes += len;
+    random_add(frame, MIN(len, 64));
     const eth_hdr_t *h = (const eth_hdr_t *)frame;
     uint16_t type = ntohs(h->type);
     if (type == ETH_ARP)
