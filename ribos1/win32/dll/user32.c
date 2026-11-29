@@ -273,7 +273,9 @@ static LRESULT send(wnd_t *w, UINT msg, WPARAM wp, LPARAM lp, BOOL wide)
         return call(w, msg, wp, lp);
     switch (msg) {
     case WM_SETTEXT: case EM_REPLACESEL: case 0x0180: /* LB_ADDSTRING */ case 0x0181: /* LB_INSERTSTRING */
-    case 0x018F: /* LB_FINDSTRING */ case 0x01A2: /* LB_FINDSTRINGEXACT */ {
+    case 0x018F: /* LB_FINDSTRING */ case 0x01A2: /* LB_FINDSTRINGEXACT */
+    case 0x0143: /* CB_ADDSTRING */ case 0x014A: /* CB_INSERTSTRING */ case 0x014C: /* CB_FINDSTRING */
+    case 0x0158: /* CB_FINDSTRINGEXACT */ {
         char a[1024];
         WCHAR u[1024];
         if (wide) {
@@ -283,7 +285,7 @@ static LRESULT send(wnd_t *w, UINT msg, WPARAM wp, LPARAM lp, BOOL wide)
         w_from_utf8((LPCSTR)lp, -1, u, 1024);
         return call(w, msg, wp, (LPARAM)u);
     }
-    case WM_GETTEXT: case 0x0189: /* LB_GETTEXT */ {
+    case WM_GETTEXT: case 0x0189: /* LB_GETTEXT */ case 0x0148: /* CB_GETLBTEXT */ {
         char a[1024];
         WCHAR u[1024];
         int n = msg == WM_GETTEXT ? (int)wp : 1024;
@@ -1009,6 +1011,7 @@ static LRESULT CALLBACK button_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK static_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK edit_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK listbox_proc(HWND, UINT, WPARAM, LPARAM);
+static LRESULT CALLBACK combobox_proc(HWND, UINT, WPARAM, LPARAM);
 
 static LRESULT CALLBACK dlg_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 static void builtin_classes(void)
@@ -1021,6 +1024,7 @@ static void builtin_classes(void)
     add_class("STATIC", 0, static_proc, 0, NULL, NULL, NULL, FALSE);
     add_class("EDIT", CS_DBLCLKS, edit_proc, 0, NULL, NULL, NULL, FALSE);
     add_class("LISTBOX", CS_DBLCLKS, listbox_proc, 0, NULL, NULL, NULL, FALSE);
+    add_class("COMBOBOX", CS_DBLCLKS, combobox_proc, 0, NULL, NULL, NULL, FALSE);
     add_class("#32770", CS_DBLCLKS, dlg_wndproc, 32, NULL, (HBRUSH)(COLOR_BTNFACE + 1), NULL, FALSE);   /* dialog boxes */
 }
 
@@ -2757,6 +2761,134 @@ static LRESULT CALLBACK listbox_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case LB_GETTOPINDEX:
         return w->top;
+    }
+    return defproc(w, msg, wp, lp, FALSE);
+}
+
+/* ---- COMBOBOX: a box showing the chosen item; clicking it drops the list down
+ * as a RibOS popup menu. The items live as in a list box. -------------------------- */
+
+#define CB_ADDSTRING 0x0143
+#define CB_DELETESTRING 0x0144
+#define CB_GETCOUNT 0x0146
+#define CB_GETCURSEL 0x0147
+#define CB_GETLBTEXT 0x0148
+#define CB_GETLBTEXTLEN 0x0149
+#define CB_INSERTSTRING 0x014A
+#define CB_RESETCONTENT 0x014B
+#define CB_FINDSTRING 0x014C
+#define CB_SETCURSEL 0x014E
+#define CB_SHOWDROPDOWN 0x014F
+#define CB_GETITEMDATA 0x0150
+#define CB_SETITEMDATA 0x0151
+#define CB_GETDROPPEDSTATE 0x0157
+#define CB_FINDSTRINGEXACT 0x0158
+
+static void cb_notify(wnd_t *w, int code)
+{
+    if (w->parent)
+        send(w->parent, WM_COMMAND, MAKEWPARAM(w->id, code), (LPARAM)w, w->parent->unicode);
+}
+
+static void cb_drop(wnd_t *w)
+{
+    if (!w->nitems)
+        return;
+    HMENU m = CreatePopupMenu();
+    for (int i = 0; i < w->nitems; i++)
+        AppendMenuA(m, i == w->sel ? MF_STRING | MF_CHECKED : MF_STRING, i + 1, w->items[i] + sizeof(LPARAM));
+    POINT p = { 0, client_h(w) };
+    ClientToScreen((HWND)w, &p);
+    cb_notify(w, 7);                                /* CBN_DROPDOWN */
+    int id = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, (HWND)w, NULL);
+    DestroyMenu(m);
+    cb_notify(w, 8);                                /* CBN_CLOSEUP */
+    if (id > 0 && id - 1 != w->sel) {
+        w->sel = id - 1;
+        w->invalid = TRUE;
+        cb_notify(w, 9);                            /* CBN_SELENDOK */
+        cb_notify(w, 1);                            /* CBN_SELCHANGE */
+    }
+}
+
+static LRESULT CALLBACK combobox_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    wnd_t *w = W(h);
+    static const UINT map[][2] = {
+        { CB_ADDSTRING, LB_ADDSTRING }, { CB_DELETESTRING, LB_DELETESTRING }, { CB_GETCOUNT, LB_GETCOUNT },
+        { CB_GETCURSEL, LB_GETCURSEL }, { CB_GETLBTEXT, LB_GETTEXT }, { CB_GETLBTEXTLEN, LB_GETTEXTLEN },
+        { CB_INSERTSTRING, LB_INSERTSTRING }, { CB_RESETCONTENT, LB_RESETCONTENT }, { CB_FINDSTRING, LB_FINDSTRING },
+        { CB_SETCURSEL, LB_SETCURSEL }, { CB_GETITEMDATA, LB_GETITEMDATA }, { CB_SETITEMDATA, LB_SETITEMDATA },
+        { CB_FINDSTRINGEXACT, LB_FINDSTRINGEXACT },
+    };
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (msg == map[i][0]) {
+            /* the list box code reads bit 2 as LBS_SORT, which CBS_DROPDOWNLIST also has: sort only for CBS_SORT */
+            DWORD style = w->style;
+            w->style = (style & ~3u) | ((style & 0x100) ? 2 : 0);
+            LRESULT r = listbox_proc(h, map[i][1], wp, lp);
+            w->style = style;
+            return r;
+        }
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        if (!dc)
+            return 0;
+        int cw = client_w(w), ch = client_h(w);
+        BOOL f = w == focus;
+        fill(dc, 0, 0, cw, ch, w->enabled ? RGB(255, 255, 255) : RGB(0xF0, 0xF0, 0xF0));
+        frame_rect(dc, 0, 0, cw, ch, f ? RGB(0x00, 0x78, 0xD7) : RGB(0x7A, 0x7A, 0x7A));
+        SelectObject(dc, ctl_font(w));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, w->enabled ? RGB(0, 0, 0) : RGB(0x83, 0x83, 0x83));
+        if (w->sel >= 0 && w->sel < w->nitems) {
+            const char *t = w->items[w->sel] + sizeof(LPARAM);
+            TextOutA(dc, 4, (ch - 16) / 2, t, w_strlen(t));
+        }
+        int ax = cw - 12, ay = ch / 2 - 2;          /* the arrow */
+        for (int k = 0; k < 4; k++)
+            fill(dc, ax - 3 + k, ay + k, ax + 4 - k, ay + k + 1, RGB(0x33, 0x33, 0x33));
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_SETFOCUS: case WM_KILLFOCUS:
+        w->invalid = TRUE;
+        return 0;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
+        SetFocus(h);
+        cb_drop(w);
+        return 0;
+    case CB_SHOWDROPDOWN:
+        if (wp)
+            cb_drop(w);
+        return TRUE;
+    case CB_GETDROPPEDSTATE:
+        return FALSE;
+    case WM_KEYDOWN: {
+        int s0 = w->sel;
+        if (wp == VK_DOWN && w->sel + 1 < w->nitems) w->sel++;
+        else if (wp == VK_UP && w->sel > 0) w->sel--;
+        else if (wp == VK_F4 || wp == VK_SPACE) cb_drop(w);
+        if (w->sel != s0) {
+            w->invalid = TRUE;
+            cb_notify(w, 1);
+        }
+        return 0;
+    }
+    case WM_GETTEXT:
+        if (w->sel < 0 || w->sel >= w->nitems) {
+            if (wp)
+                ((char *)lp)[0] = 0;
+            return 0;
+        }
+        w_strncpy0((char *)lp, w->items[w->sel] + sizeof(LPARAM), (int)wp);
+        return w_strlen((char *)lp);
+    case WM_GETTEXTLENGTH:
+        return w->sel >= 0 && w->sel < w->nitems ? w_strlen(w->items[w->sel] + sizeof(LPARAM)) : 0;
     }
     return defproc(w, msg, wp, lp, FALSE);
 }

@@ -1122,6 +1122,50 @@ WINGDIAPI BOOL     WINAPI RestoreDC(HDC dc, int which);
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show);
 
+/* ---- list boxes and combo boxes (user32.dll) ------------------------------------------- */
+#define LB_ADDSTRING 0x0180
+#define LB_INSERTSTRING 0x0181
+#define LB_DELETESTRING 0x0182
+#define LB_RESETCONTENT 0x0184
+#define LB_SETCURSEL 0x0186
+#define LB_GETCURSEL 0x0188
+#define LB_GETTEXT 0x0189
+#define LB_GETTEXTLEN 0x018A
+#define LB_GETCOUNT 0x018B
+#define LB_FINDSTRING 0x018F
+#define LB_GETITEMDATA 0x0199
+#define LB_SETITEMDATA 0x019A
+#define LB_FINDSTRINGEXACT 0x01A2
+#define LB_ERR (-1)
+#define LBS_NOTIFY 0x0001L
+#define LBS_SORT   0x0002L
+#define LBN_SELCHANGE 1
+#define LBN_DBLCLK    2
+#define CB_ADDSTRING 0x0143
+#define CB_DELETESTRING 0x0144
+#define CB_GETCOUNT 0x0146
+#define CB_GETCURSEL 0x0147
+#define CB_GETLBTEXT 0x0148
+#define CB_GETLBTEXTLEN 0x0149
+#define CB_INSERTSTRING 0x014A
+#define CB_RESETCONTENT 0x014B
+#define CB_FINDSTRING 0x014C
+#define CB_SETCURSEL 0x014E
+#define CB_SHOWDROPDOWN 0x014F
+#define CB_GETITEMDATA 0x0150
+#define CB_SETITEMDATA 0x0151
+#define CB_FINDSTRINGEXACT 0x0158
+#define CB_ERR (-1)
+#define CBS_SIMPLE       0x0001L
+#define CBS_DROPDOWN     0x0002L
+#define CBS_DROPDOWNLIST 0x0003L
+#define CBS_SORT         0x0100L
+#define CBN_SELCHANGE 1
+#define CBN_DROPDOWN  7
+#define CBN_CLOSEUP   8
+WINUSERAPI LRESULT WINAPI SendDlgItemMessageA(HWND h, int id, UINT msg, WPARAM wp, LPARAM lp);
+WINUSERAPI LRESULT WINAPI SendDlgItemMessageW(HWND h, int id, UINT msg, WPARAM wp, LPARAM lp);
+
 /* ---- menus, accelerators and dialog boxes (user32.dll) --------------------------------- */
 #define MF_STRING       0x0000
 #define MF_BYCOMMAND    0x0000
@@ -1161,6 +1205,11 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show);
 #define TPM_NONOTIFY    0x0080
 #define TPM_RETURNCMD   0x0100
 #define WM_CONTEXTMENU  0x007B
+#define WM_GETDLGCODE   0x0087
+#define DLGC_WANTARROWS 0x0001
+#define DLGC_WANTTAB    0x0002
+#define DLGC_WANTALLKEYS 0x0004
+#define DLGC_WANTCHARS  0x0080
 #define WM_INITMENU     0x0116
 #define WM_INITMENUPOPUP 0x0117
 #define WM_MENUSELECT   0x011F
