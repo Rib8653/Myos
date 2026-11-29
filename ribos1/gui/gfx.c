@@ -56,6 +56,43 @@ bool gfx_init(void)
     return true;
 }
 
+const int gfx_modes[][2] = { { 800, 600 }, { 1024, 768 }, { 1280, 720 }, { 1280, 800 }, { 1366, 768 },
+                             { 1440, 900 }, { 1600, 900 }, { 1920, 1080 } };
+const int gfx_mode_count = ARRAY_SIZE(gfx_modes);
+
+/* a new screen size, if the display can change; the caller redraws */
+bool gfx_set_mode(int w, int h)
+{
+    if (w == scr_w && h == scr_h)
+        return true;
+    uint32_t *nb = kmalloc((size_t)w * h * 4);
+    fb_info_t info;
+    memset(&info, 0, sizeof info);
+    if (!nb || !display_set_mode(&info, w, h)) {
+        kfree(nb);
+        return false;
+    }
+    bool drawing_to_screen = tgt == bb;
+    kfree(bb);
+    bb = nb;
+    memset32(bb, COL_BLACK, w * h);
+    fb = (uint8_t *)info.addr;
+    scr_w = info.width;
+    scr_h = info.height;
+    fb_pitch = info.pitch;
+    fb_bpp = info.bpp;
+    swap_rb = info.swap_rb;
+    driver = info.driver;
+    if (drawing_to_screen) {
+        tgt = bb;
+        tw = scr_w;
+        th = scr_h;
+    }
+    gfx_reset_view();
+    kprintf("gfx: now %dx%d\n", scr_w, scr_h);
+    return true;
+}
+
 /* ---- presenting ------------------------------------------------------------ */
 
 static inline void fb_put(int x, int y, uint32_t c)

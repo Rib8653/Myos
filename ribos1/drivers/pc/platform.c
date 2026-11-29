@@ -34,6 +34,20 @@ bool display_init(fb_info_t *fb, int want_w, int want_h)
 
 void display_flush(int x, int y, int w, int h) { /* the framebuffer is the screen */ }
 
+bool display_set_mode(fb_info_t *fb, int w, int h)
+{
+    uint32_t lfb;
+    if (x86_boot_fb.present || !bga_set_mode(w, h, &lfb))
+        return false;                   /* a VESA mode the boot loader chose stays */
+    fb->addr = lfb;
+    fb->width = w;
+    fb->height = h;
+    fb->pitch = w * 4;
+    fb->bpp = 32;
+    fb->driver = "Bochs/QEMU display adapter (BGA)";
+    return true;
+}
+
 const char *input_init(void)
 {
     kbd_init();

@@ -57,6 +57,7 @@ typedef struct fb_info {
 void        platform_init(void);                       /* bus scans, early devices */
 bool        display_init(fb_info_t *fb, int want_w, int want_h);
 void        display_flush(int x, int y, int w, int h);  /* after the framebuffer changed */
+bool        display_set_mode(fb_info_t *fb, int w, int h);   /* false if the size can't change */
 const char *input_init(void);                          /* returns a description */
 void        input_poll(void);                          /* polled input devices */
 void        net_probe(void);                           /* registers network cards */

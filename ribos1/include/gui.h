@@ -44,6 +44,10 @@ extern const big_font_t font_title, font_large, font_large_bold, font_huge;
 /* ---- gfx.c: drawing into the back buffer ------------------------------ */
 extern int scr_w, scr_h;
 bool        gfx_init(void);
+bool        gfx_set_mode(int w, int h);             /* a new screen size; the caller redraws */
+bool        wm_set_screen(int w, int h);            /* the same, and windows and wallpaper follow */
+void        wallpaper_refresh(void);
+extern const int gfx_modes[][2], gfx_mode_count;
 bool        gfx_ready(void);
 const char *gfx_driver_name(void);
 void        gfx_present(void);

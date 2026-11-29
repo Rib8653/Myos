@@ -284,7 +284,7 @@ void ntos_load_drivers(void)
             continue;
         driver_t *d = &drivers[ndrivers++];
         strlcpy(d->file, base, sizeof d->file);
-        d->running = load(d, list[i]->data, list[i]->size);
+        d->running = fs_load(list[i]) && load(d, list[i]->data, list[i]->size);
         kprintf("ntos: %s at %p: %s\n", d->file, (void *)(uintptr_t)d->base, d->status);
     }
     if (ndrivers)

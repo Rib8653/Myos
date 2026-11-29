@@ -400,6 +400,7 @@ static void cmd_help(term_t *t)
         "MEM                  Memory usage",
         "DEVICES              List hardware devices",
         "DRIVERQUERY          List the drivers (.sys) RibOS loaded",
+        "MODE [width height]  Show or change the screen size",
         "DISKS                List disks",
         "FORMAT               Prepare the first disk for RibFS",
         "IPCONFIG [/renew]    Network settings, or renew DHCP",
@@ -641,6 +642,15 @@ static void execute(window_t *w, char *cmdline)
         local_time(&tm);
         print(t, "%s %d %s %d, %02d:%02d:%02d", rtc_day_names[tm.weekday], tm.day, rtc_month_names[tm.month - 1],
               tm.year, tm.hour, tm.min, tm.sec);
+    } else if (!strcasecmp(c, "mode")) {
+        if (argc < 3) {
+            print(t, "Screen: %d by %d pixels (%s)", scr_w, scr_h, gfx_driver_name());
+        } else if (!wm_set_screen(atoi(argv[1]), atoi(argv[2]))) {
+            print(t, "The display can't change to that size.");
+        } else {
+            settings_save();
+            print(t, "Screen: %d by %d pixels", scr_w, scr_h);
+        }
     } else if (!strcasecmp(c, "driverquery")) {
         print(t, "%-16s %-26s %-18s %s", "Module Name", "Display Name", "Load Address", "State");
         print(t, "%-16s %-26s %-18s %s", "================", "==========================", "==================",

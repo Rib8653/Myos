@@ -155,14 +155,16 @@ void files_changed(void)
     wm_invalidate();
 }
 
-void format_size(uint32_t bytes, char *buf, size_t n)
+void format_size(uint64_t bytes, char *buf, size_t n)
 {
     if (bytes < 10 * 1024)
         ksnprintf(buf, n, "%u bytes", (unsigned)bytes);
     else if (bytes < 10 * 1024 * 1024)
         ksnprintf(buf, n, "%u KB", (unsigned)(bytes / 1024));
-    else
+    else if (bytes < 10ull * 1024 * 1024 * 1024)
         ksnprintf(buf, n, "%u MB", (unsigned)(bytes / (1024 * 1024)));
+    else
+        ksnprintf(buf, n, "%u.%u GB", (unsigned)(bytes >> 30), (unsigned)((bytes >> 20) % 1024 * 10 / 1024));
 }
 
 void format_date(uint32_t secs, char *buf, size_t n)

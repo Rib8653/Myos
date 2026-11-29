@@ -448,6 +448,27 @@ void wm_maximize(window_t *w)
     wm_focus(w);
 }
 
+bool wm_set_screen(int sw, int sh)
+{
+    if (!gfx_set_mode(sw, sh))
+        return false;
+    for (int i = 0; i < nwins; i++) {
+        window_t *w = wins[i];
+        if (!w->maximized) {
+            w->w = MIN(w->w, scr_w);
+            w->h = MIN(w->h, wm_work_h());
+            w->x = CLAMP(w->x, 0, MAX(scr_w - w->w, 0));
+            w->y = CLAMP(w->y, 0, MAX(wm_work_h() - w->h, 0));
+        }
+        update_client(w);
+    }
+    ptr_x = MIN(ptr_x, scr_w - 1);
+    ptr_y = MIN(ptr_y, scr_h - 1);
+    wallpaper_refresh();
+    wm_invalidate();
+    return true;
+}
+
 void wm_toggle_zoom(window_t *w)
 {
     if (w->maximized)

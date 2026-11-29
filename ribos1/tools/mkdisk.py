@@ -8,7 +8,7 @@ import struct
 import sys
 
 path = sys.argv[1]
-mib = int(sys.argv[2]) if len(sys.argv) > 2 else 8
+mib = int(sys.argv[2]) if len(sys.argv) > 2 else 512
 with open(path, "wb") as f:
     f.truncate(mib * 1024 * 1024)
     # magic, version, entry count, bytes, checksum (FNV-1a of zero bytes)

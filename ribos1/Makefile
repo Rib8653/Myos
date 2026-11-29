@@ -264,7 +264,7 @@ $(OUT)/programs_blob.o: $(OUT)/programs_blob.c
 
 $(OUT)/disk.img:
 	@mkdir -p $(OUT)
-	python3 tools/mkdisk.py $@ 8
+	python3 tools/mkdisk.py $@ 512
 
 ifeq ($(ARCH),arm64)
 ISO := $(OUT)/ribos-arm64.iso

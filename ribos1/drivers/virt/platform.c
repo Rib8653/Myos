@@ -4,7 +4,7 @@
 #include "net.h"
 
 static char input_desc[128];
-static bool gpu_active;
+static bool gpu_active, ramfb_active;
 
 void platform_init(void)
 {
@@ -32,7 +32,18 @@ bool display_init(fb_info_t *fb, int want_w, int want_h)
         fb->driver = "UEFI framebuffer (GOP)";
         return true;
     }
-    return ramfb_init(fb, want_w, want_h);
+    ramfb_active = ramfb_init(fb, want_w, want_h);
+    return ramfb_active;
+}
+
+/* a new screen size; the UEFI framebuffer can't change */
+bool display_set_mode(fb_info_t *fb, int w, int h)
+{
+    if (gpu_active)
+        return virtio_gpu_mode(fb, w, h);
+    if (ramfb_active)
+        return ramfb_init(fb, w, h);
+    return false;
 }
 
 void display_flush(int x, int y, int w, int h)

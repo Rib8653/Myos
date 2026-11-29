@@ -73,6 +73,7 @@ void virtio_input_poll(void);
 bool virtio_blk_init(virtio_dev_t *d);
 bool virtio_gpu_init(virtio_dev_t *d, fb_info_t *fb, int width, int height);
 void virtio_gpu_flush(int x, int y, int w, int h);
+bool virtio_gpu_mode(fb_info_t *fb, int width, int height);
 bool ramfb_init(fb_info_t *fb, int width, int height);
 void describe_virtio(virtio_dev_t *d, char *buf, size_t n);
 

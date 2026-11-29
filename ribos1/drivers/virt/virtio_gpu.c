@@ -10,7 +10,8 @@
 #define CMD_RESOURCE_ATTACH_BACKING 0x0106
 #define RESP_OK_NODATA              0x1100
 #define FORMAT_B8G8R8X8             2       /* memory bytes B, G, R, X: our 0x00RRGGBB */
-#define RESOURCE_ID                 1
+static uint32_t resource_id = 1;            /* a new one for each screen size */
+#define RESOURCE_ID resource_id
 
 typedef struct { uint32_t type, flags; uint64_t fence; uint32_t ctx, ring; } __attribute__((packed)) hdr_t;
 typedef struct { uint32_t x, y, w, h; } __attribute__((packed)) rect_t;
@@ -64,14 +65,12 @@ static bool submit(const void *a, size_t alen, const void *b, size_t blen)
     return true;
 }
 
-bool virtio_gpu_init(virtio_dev_t *d, fb_info_t *fb, int width, int height)
+bool virtio_gpu_mode(fb_info_t *fb, int width, int height)
 {
-    if (!virtio_start(d, 0) || !virtq_init(d, &gpu.q, 0, 8))
+    if (!gpu.dev)
         return false;
-    gpu.dev = d;
-    gpu.req = kmalloc_aligned(512, 64);
-    gpu.resp = kmalloc_aligned(2 * sizeof(hdr_t), 64);
-    virtio_ready(d);
+    if (gpu.ready)
+        resource_id++;
     gpu.width = width;
     gpu.height = height;
 
@@ -96,6 +95,17 @@ bool virtio_gpu_init(virtio_dev_t *d, fb_info_t *fb, int width, int height)
     fb->bpp = 32;
     fb->driver = "virtio GPU";
     return true;
+}
+
+bool virtio_gpu_init(virtio_dev_t *d, fb_info_t *fb, int width, int height)
+{
+    if (!virtio_start(d, 0) || !virtq_init(d, &gpu.q, 0, 8))
+        return false;
+    gpu.dev = d;
+    gpu.req = kmalloc_aligned(512, 64);
+    gpu.resp = kmalloc_aligned(2 * sizeof(hdr_t), 64);
+    virtio_ready(d);
+    return virtio_gpu_mode(fb, width, height);
 }
 
 void virtio_gpu_flush(int x, int y, int w, int h)

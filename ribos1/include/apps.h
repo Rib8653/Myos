@@ -60,6 +60,6 @@ int         zone_minutes(int i);
 int         zone_find(int minutes);
 
 /* text helpers shared by the programs */
-void format_size(uint32_t bytes, char *buf, size_t n);
+void format_size(uint64_t bytes, char *buf, size_t n);
 void format_uptime(uint32_t ms, char *buf, size_t n);
 void format_date(uint32_t unix_secs, char *buf, size_t n);   /* "11/27/26 3:05 PM" */

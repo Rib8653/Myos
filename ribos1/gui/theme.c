@@ -546,6 +546,14 @@ void wallpaper_apply(int i)
 
 int wallpaper_index(void) { return current_wallpaper; }
 
+/* the screen changed size: paint the wallpaper again */
+void wallpaper_refresh(void)
+{
+    wall_made = -1;
+    if (current_wallpaper && gfx_ready())
+        make_wallpaper(current_wallpaper);
+}
+
 void desktop_fill(int x, int y, int w, int h)
 {
     if (current_wallpaper && wall && wall_made == current_wallpaper) {
@@ -618,6 +626,9 @@ void settings_load(void)
     uint32_t n = MIN(f->size, sizeof t - 1);
     memcpy(t, f->data, n);
     t[n] = 0;
+    int sw = ini_int(t, n, "width", 0), sh = ini_int(t, n, "height", 0);
+    if (sw >= 640 && sh >= 480 && sw <= 2560 && sh <= 1600 && (sw != scr_w || sh != scr_h) && gfx_set_mode(sw, sh))
+        wall_made = -1;                 /* paint the wallpaper again at the new size */
     theme_apply(ini_int(t, n, "scheme", 0));
     pattern_apply(ini_int(t, n, "pattern", 0));
     wallpaper_apply(ini_int(t, n, "wallpaper", 7));
@@ -632,13 +643,14 @@ void settings_load(void)
 
 void settings_save(void)
 {
-    char buf[400];
+    char buf[480];
     int n = ksnprintf(buf, sizeof buf,
                       "; RibOS settings, written by Control Panel\n"
+                      "[display]\nwidth=%d\nheight=%d\n"
                       "[desktop]\nscheme=%d\npattern=%d\nwallpaper=%d\nsaver=%d\nsaverwait=%d\n"
                       "[mouse]\ndoubleclick=%u\nswap=%d\n[clock]\nzone=%d\n[taskbar]\nclock=%d\n"
                       "[start]\nwelcome=%d\n",
-                      current_theme, current_pattern, current_wallpaper, saver_index, saver_minutes,
+                      scr_w, scr_h, current_theme, current_pattern, current_wallpaper, saver_index, saver_minutes,
                       (unsigned)dblclick_ms, mouse_swap_buttons ? 1 : 0, tz_minutes, taskbar_clock ? 1 : 0,
                       show_welcome ? 1 : 0);
     fs_write("RIBOS.INI", buf, n);

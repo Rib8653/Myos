@@ -41,7 +41,7 @@ static const struct { int minutes; const char *name; } zones[] = {
 
 typedef struct {
     int kind, tab;
-    int wallpaper, pattern, scheme, saver, wait;
+    int wallpaper, pattern, scheme, saver, wait, res, res_top;
     int dbl_ms;
     bool swap, tested;
     int zone, zone_top;
@@ -297,20 +297,27 @@ static void paint(window_t *w)
     } else if (s->kind == P_DISPLAY && s->tab == 2) {
         scheme_preview(PX, PY, pw, 196, s->scheme);
         gfx_text(PX, PY + 208, "Scheme:", theme.button_text, COL_NONE);
-        const char *sn[16];
+        const char *sn[48];
         for (int i = 0; i < theme_count; i++)
             sn[i] = theme_name(i);
         scrolled_list(PX, PY + 228, pw, sn, theme_count, s->scheme, MAX(s->scheme - LIST_ROWS + 1, 0));
     } else if (s->kind == P_DISPLAY && s->tab == 3) {
         monitor(PX + pw / 2 - 98, PY, 172, 128);
         desktop_preview(PX + pw / 2 - 86, PY + 12, 172, 128, s->wallpaper, s->pattern);
-        ui_groupbox(PX, PY + 176, pw, 130, "Display");
-        ksnprintf(buf, sizeof buf, "Desktop area:  %d by %d pixels", scr_w, scr_h);
-        gfx_text(PX + 12, PY + 200, buf, theme.button_text, COL_NONE);
-        gfx_text(PX + 12, PY + 224, "Color palette:  True Color (32 bit)", theme.button_text, COL_NONE);
-        ksnprintf(buf, sizeof buf, "Display adapter:  %s", gfx_driver_name());
-        gfx_text(PX + 12, PY + 248, buf, theme.button_text, COL_NONE);
-        gfx_text(PX + 12, PY + 278, "The display hardware sets the screen size.", theme.shadow, COL_NONE);
+        static char names[16][24];
+        const char *rn[16];
+        for (int i = 0; i < gfx_mode_count && i < 16; i++) {
+            ksnprintf(names[i], sizeof names[i], "%d by %d pixels", gfx_modes[i][0], gfx_modes[i][1]);
+            rn[i] = names[i];
+        }
+        gfx_text(PX, PY + 160, "Screen resolution:", theme.button_text, COL_NONE);
+        scrolled_list(PX, PY + 178, pw / 2, rn, gfx_mode_count, s->res, s->res_top);
+        ksnprintf(buf, sizeof buf, "Now:  %d by %d", scr_w, scr_h);
+        gfx_text(PX + pw / 2 + 14, PY + 180, buf, theme.button_text, COL_NONE);
+        gfx_text(PX + pw / 2 + 14, PY + 200, "True Color (32 bit)", theme.button_text, COL_NONE);
+        ksnprintf(buf, sizeof buf, "%s", gfx_driver_name());
+        gfx_text(PX + pw / 2 + 14, PY + 220, buf, theme.shadow, COL_NONE);
+        gfx_text(PX, PY + 300, "Click Apply to change the size of the screen.", theme.shadow, COL_NONE);
     } else if (s->kind == P_MOUSE) {
         ui_groupbox(PX, PY, pw, 116, "Button configuration");
         ui_radio(PX + 14, PY + 24, "Right-handed", !s->swap);
@@ -475,6 +482,10 @@ static void apply(sheet_t *s)
             gfx_cursor_set_busy(false);
         }
         theme_apply(s->scheme);
+        if (s->res >= 0 && (gfx_modes[s->res][0] != scr_w || gfx_modes[s->res][1] != scr_h) &&
+            !wm_set_screen(gfx_modes[s->res][0], gfx_modes[s->res][1]))
+            wm_message_icon("Display", "This display can't change its size: it is the one the computer's "
+                            "firmware set up. In UTM, set the VM's display to virtio-gpu-pci.", ICON_INFO);
         saver_index = s->saver;
         saver_minutes = s->wait;
         break;
@@ -565,6 +576,8 @@ static void mouse(window_t *w, int ev, int x, int y, int buttons)
         scrolled_list_hit(x, y, PX + pw / 2 + 16, PY + 198, pw / 2 - 26, wallpaper_count, &top, &s->wallpaper);
     } else if (s->kind == P_DISPLAY && s->tab == 1) {
         scrolled_list_hit(x, y, PX + 10, PY + 198, 180, saver_count, &top, &s->saver);
+    } else if (s->kind == P_DISPLAY && s->tab == 3) {
+        scrolled_list_hit(x, y, PX, PY + 178, pw / 2, gfx_mode_count, &s->res_top, &s->res);
     } else if (s->kind == P_DISPLAY && s->tab == 2) {
         top = MAX(s->scheme - LIST_ROWS + 1, 0);
         scrolled_list_hit(x, y, PX, PY + 228, pw, theme_count, &top, &s->scheme);
@@ -637,6 +650,11 @@ static window_t *sheet(int kind, const char *title, int icon)
     s->wallpaper = wallpaper_index();
     s->pattern = pattern_index();
     s->scheme = theme_index();
+    s->res = 0;
+    for (int i = 0; i < gfx_mode_count; i++)
+        if (gfx_modes[i][0] == scr_w && gfx_modes[i][1] == scr_h)
+            s->res = i;
+    s->res_top = MAX(s->res - LIST_ROWS + 1, 0);
     s->saver = saver_index;
     s->wait = saver_minutes;
     s->dbl_ms = dblclick_ms;
