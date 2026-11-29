@@ -39,6 +39,8 @@ typedef struct pwin {
     int width, height;
     int seen_w, seen_h;             /* the client size the program was last told */
     bool resizable;
+    void *menu_mem, *bar_mem, *popup_mem;   /* the menu bar and an open popup menu, as RibOS menus */
+    bool popup_open;
 } pwin_t;
 
 struct proc {
@@ -465,6 +467,11 @@ static bool pwin_close(window_t *w)
 static void pwin_destroy(window_t *w)
 {
     pwin_t *pw = w->data;
+    if (pw->popup_open)
+        menu_close();
+    kfree(pw->menu_mem);
+    kfree(pw->bar_mem);
+    kfree(pw->popup_mem);
     if (pw->p && pw->id >= 1 && pw->id <= MAX_PWIN && pw->p->wins[pw->id - 1] == pw)
         pw->p->wins[pw->id - 1] = NULL;
     kfree(pw->pix);
@@ -477,6 +484,143 @@ proc_t *proc_of_window(window_t *w)
         return NULL;
     pwin_t *pw = w->data;
     return pw->p;
+}
+
+/* ---- menus from programs (SYS_WIN_MENU, SYS_POPUP_MENU) ------------------------------
+ * The program's records become RibOS menus in one block of memory: the
+ * menu_t and menu_item_t arrays first, then the labels. */
+typedef struct { const uint8_t *p, *end; int count; } mreader_t;
+
+static bool mrec(mreader_t *r, int *kind, int *flags, uint32_t *id, const char **text, int *len)
+{
+    if (r->p + 8 > r->end)
+        return false;
+    *kind = r->p[0];
+    *flags = r->p[1];
+    memcpy(id, r->p + 2, 4);
+    *len = r->p[6] | r->p[7] << 8;
+    *text = (const char *)r->p + 8;
+    if (r->p + 8 + *len > r->end)
+        return false;
+    r->p += 8 + *len;
+    return true;
+}
+
+/* how many items the menu starting at r has (stopping at its END) */
+static int count_items(const uint8_t *p, const uint8_t *end)
+{
+    mreader_t r = { p, end, 0 };
+    int n = 0, depth = 0, kind, flags, len;
+    uint32_t id;
+    const char *t;
+    while (mrec(&r, &kind, &flags, &id, &t, &len)) {
+        if (kind == RIBOS_MENU_END) {
+            if (depth-- == 0)
+                break;
+            continue;
+        }
+        if (depth == 0)
+            n++;
+        if (kind == RIBOS_MENU_SUB)
+            depth++;
+    }
+    return n;
+}
+
+typedef struct { uint8_t *at, *end; } arena_t;
+static void *take(arena_t *a, size_t n)
+{
+    n = ALIGN_UP(n, 8);
+    if (a->at + n > a->end)
+        return NULL;
+    void *p = a->at;
+    a->at += n;
+    return p;
+}
+
+/* a label: the text without Windows' "&" mnemonic marks ("&&" is one "&") */
+static const char *label(arena_t *a, const char *t, int len)
+{
+    char *s = take(a, len + 1);
+    if (!s)
+        return "";
+    int n = 0;
+    for (int i = 0; i < len; i++) {
+        if (t[i] == '&' && i + 1 < len && t[i + 1] != '&')
+            continue;
+        if (t[i] == '&' && i + 1 < len)
+            i++;
+        s[n++] = t[i];
+    }
+    s[n] = 0;
+    return s;
+}
+
+/* builds the items of one menu level into m; r is just after its opening */
+static void build_menu(arena_t *a, mreader_t *r, menu_t *m, const char *title)
+{
+    int n = count_items(r->p, r->end);
+    menu_item_t *items = take(a, sizeof(menu_item_t) * MAX(n, 1));
+    m->title = title;
+    m->items = items;
+    m->count = 0;
+    int kind = RIBOS_MENU_ITEM, flags, len;
+    uint32_t id;
+    const char *t;
+    while (items && m->count < n && mrec(r, &kind, &flags, &id, &t, &len)) {
+        if (kind == RIBOS_MENU_END)
+            break;
+        menu_item_t *it = &items[m->count++];
+        memset(it, 0, sizeof *it);
+        it->icon = ICON_NONE;
+        it->cmd = (int)id;
+        it->flags = (flags & RIBOS_MF_CHECKED ? MI_CHECKED : 0) | (flags & RIBOS_MF_DISABLED ? MI_DISABLED : 0) |
+                    (flags & RIBOS_MF_RADIO ? MI_RADIO : 0) | (flags & RIBOS_MF_DEFAULT ? MI_DEFAULT : 0);
+        if (kind == RIBOS_MENU_SEP) {
+            it->label = "-";
+            continue;
+        }
+        it->label = label(a, t, len);
+        if (kind == RIBOS_MENU_SUB) {
+            menu_t *sub = take(a, sizeof *sub);
+            if (sub) {
+                build_menu(a, r, sub, it->label);
+                it->sub = sub;
+            }
+        }
+    }
+    if (kind != RIBOS_MENU_END) {               /* skip to this level's END */
+        int depth = 0;
+        while (mrec(r, &kind, &flags, &id, &t, &len)) {
+            if (kind == RIBOS_MENU_SUB) depth++;
+            if (kind == RIBOS_MENU_END && depth-- == 0) break;
+        }
+    }
+}
+
+/* a whole menu: the top level is a pretend submenu around the records */
+static menu_t *make_menu(const uint8_t *buf, size_t n, void **mem)
+{
+    size_t size = n * 4 + 4096;
+    uint8_t *block = kzalloc(size);
+    if (!block)
+        return NULL;
+    arena_t a = { block, block + size };
+    menu_t *top = take(&a, sizeof *top);
+    mreader_t r = { buf, buf + n, 0 };
+    build_menu(&a, &r, top, "");
+    *mem = block;
+    return top;
+}
+
+static void pwin_command(window_t *w, int cmd)
+{
+    pwin_t *pw = w->data;
+    if (!pw->p)
+        return;
+    pw->popup_open = false;
+    ribos_event_t e = { RIBOS_EV_COMMAND, pw->id, cmd, 0, 0, 0, 0, 0 };
+    push(pw->p, &e);
 }
 
 static int win_create(proc_t *p, const char *title, int width, int height, int flags, int x, int y)
@@ -526,6 +670,7 @@ static int win_create(proc_t *p, const char *title, int width, int height, int f
     w->on_mouse = pwin_mouse;
     w->on_close = pwin_close;
     w->on_destroy = pwin_destroy;
+    w->on_command = pwin_command;
     wm_set_client_size(w, width, height);
     pw->seen_w = w->cw;
     pw->seen_h = w->ch;
@@ -976,6 +1121,55 @@ int proc_syscall(uint64_t nr, uint64_t *a)
                 r = 0;
             }
         break;
+    case SYS_WIN_MENU: {
+        pwin_t *pw = pwin_get(p, a[0]);
+        if (!pw || a[2] > 65536)
+            break;
+        const uint8_t *buf = a[2] ? uptr(p, a[1], a[2]) : NULL;
+        if (a[2] && !buf)
+            break;
+        int cw = pw->w->cw, ch = pw->w->ch;
+        void *mem = NULL;
+        menu_t *top = buf ? make_menu(buf, a[2], &mem) : NULL;
+        if (menu_bar_window(NULL) == pw->w)
+            menu_close();
+        /* the menu bar is the top level's submenus, copied side by side */
+        menu_t *bar = top && top->count ? kzalloc(sizeof(menu_t) * top->count) : NULL;
+        int n = 0;
+        for (int i = 0; bar && i < top->count; i++)
+            if (top->items[i].sub)
+                bar[n++] = *top->items[i].sub;
+        pw->w->menus = bar;
+        pw->w->nmenus = n;
+        kfree(pw->bar_mem);
+        pw->bar_mem = bar;
+        kfree(pw->menu_mem);
+        pw->menu_mem = mem;
+        wm_set_client_size(pw->w, cw, ch);      /* the window grows; the client area keeps its size */
+        pw->seen_w = pw->w->cw;
+        pw->seen_h = pw->w->ch;
+        wm_invalidate();
+        r = 0;
+        break;
+    }
+    case SYS_POPUP_MENU: {
+        pwin_t *pw = pwin_get(p, a[0]);
+        const uint8_t *buf = pw && a[2] && a[2] <= 65536 ? uptr(p, a[1], a[2]) : NULL;
+        if (!buf)
+            break;
+        void *mem = NULL;
+        menu_t *m = make_menu(buf, a[2], &mem);
+        if (!m)
+            break;
+        if (pw->popup_open)
+            menu_close();
+        kfree(pw->popup_mem);
+        pw->popup_mem = mem;
+        pw->popup_open = true;
+        menu_popup(pw->w, m, (int)(int32_t)a[3], (int)(int32_t)a[4], POP_BELOW);
+        r = 0;
+        break;
+    }
     case SYS_RUN: {
         char arg[FS_PATH_MAX] = "";
         if (!ustr(p, a[0], s1, sizeof s1) || (a[1] && !ustr(p, a[1], arg, sizeof arg)))
@@ -1152,8 +1346,17 @@ void proc_schedule(void)
     if (!nprocs)
         return;
     uint32_t now = timer_ms();
-    for (int i = 0; i < nprocs; i++)
+    for (int i = 0; i < nprocs; i++) {
+        for (int k = 0; k < MAX_PWIN; k++) {        /* a popup menu that closed with nothing chosen */
+            pwin_t *pw = procs[i]->wins[k];
+            if (pw && pw->popup_open && !menu_is_open()) {
+                pw->popup_open = false;
+                ribos_event_t e = { RIBOS_EV_MENU_CLOSED, pw->id, 0, 0, 0, 0, 0, 0 };
+                push(procs[i], &e);
+            }
+        }
         wake(procs[i], now);
+    }
     uint32_t start = timer_ms();
     for (int k = 0; k < nprocs; k++) {
         int i = (rr + k) % nprocs;

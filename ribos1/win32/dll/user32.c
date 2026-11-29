@@ -27,6 +27,7 @@ typedef struct wclass {
     HBRUSH bg;
     HICON icon;
     HINSTANCE inst;
+    char menu_name[64];                 /* lpszMenuName: a name, or "#123" */
     struct wclass *next;
 } wclass_t;
 
@@ -61,6 +62,8 @@ struct wnd {
     BOOL tracking;
     char *extra;
     struct { char name[24]; HANDLE value; } props[6];
+    HMENU menu;                     /* a top-level window's menu bar */
+    struct dlg *dlg;                /* a dialog box: see u32res.c */
 };
 
 static wclass_t *classes;
@@ -74,6 +77,8 @@ static BOOL surfaces_dirty;
 static int32_t ext[8];              /* frame sizes: resizable l t r b, fixed l t r b */
 static BOOL have_ext;
 
+static void menu_sync(wnd_t *w);
+static void menu_event(wnd_t *top, const ribos_event_t *e);
 static void *alloc(size_t n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
 static void release(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 static wnd_t *W(HWND h)
@@ -178,27 +183,44 @@ static char *wide_name(LPCWSTR s, char *buf, int n)
     return buf;
 }
 
+/* the class's menu, from WNDCLASS's lpszMenuName */
+static ATOM class_menu(ATOM a, const void *menu, BOOL wide)
+{
+    if (!a || !menu)
+        return a;
+    for (wclass_t *c = classes; c; c = c->next)
+        if (c->atom == a) {
+            if ((uintptr_t)menu < 0x10000)
+                w_snprintf(c->menu_name, sizeof c->menu_name, "#%u", (unsigned)(uintptr_t)menu);
+            else if (wide)
+                w_to_utf8(menu, -1, c->menu_name, sizeof c->menu_name);
+            else
+                w_strncpy0(c->menu_name, menu, sizeof c->menu_name);
+        }
+    return a;
+}
+
 EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *c)
 {
-    return add_class(c->lpszClassName, c->style, c->lpfnWndProc, c->cbWndExtra, c->hInstance, c->hbrBackground,
-                     c->hIcon, FALSE);
+    return class_menu(add_class(c->lpszClassName, c->style, c->lpfnWndProc, c->cbWndExtra, c->hInstance,
+                                c->hbrBackground, c->hIcon, FALSE), c->lpszMenuName, FALSE);
 }
 EXPORT ATOM WINAPI RegisterClassA(const WNDCLASSA *c)
 {
-    return add_class(c->lpszClassName, c->style, c->lpfnWndProc, c->cbWndExtra, c->hInstance, c->hbrBackground,
-                     c->hIcon, FALSE);
+    return class_menu(add_class(c->lpszClassName, c->style, c->lpfnWndProc, c->cbWndExtra, c->hInstance,
+                                c->hbrBackground, c->hIcon, FALSE), c->lpszMenuName, FALSE);
 }
 EXPORT ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *c)
 {
     char n[64];
-    return add_class(wide_name(c->lpszClassName, n, sizeof n), c->style, c->lpfnWndProc, c->cbWndExtra, c->hInstance,
-                     c->hbrBackground, c->hIcon, TRUE);
+    return class_menu(add_class(wide_name(c->lpszClassName, n, sizeof n), c->style, c->lpfnWndProc, c->cbWndExtra,
+                                c->hInstance, c->hbrBackground, c->hIcon, TRUE), c->lpszMenuName, TRUE);
 }
 EXPORT ATOM WINAPI RegisterClassW(const WNDCLASSW *c)
 {
     char n[64];
-    return add_class(wide_name(c->lpszClassName, n, sizeof n), c->style, c->lpfnWndProc, c->cbWndExtra, c->hInstance,
-                     c->hbrBackground, c->hIcon, TRUE);
+    return class_menu(add_class(wide_name(c->lpszClassName, n, sizeof n), c->style, c->lpfnWndProc, c->cbWndExtra,
+                                c->hInstance, c->hbrBackground, c->hIcon, TRUE), c->lpszMenuName, TRUE);
 }
 EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE inst) { return TRUE; }
 EXPORT BOOL WINAPI UnregisterClassW(LPCWSTR name, HINSTANCE inst) { return TRUE; }
@@ -665,6 +687,10 @@ static void deliver(const ribos_event_t *e)
     case RIBOS_EV_CLOSE:
         post(top, WM_CLOSE, 0, 0);
         break;
+    case RIBOS_EV_COMMAND:
+    case RIBOS_EV_MENU_CLOSED:
+        menu_event(top, e);
+        break;
     case RIBOS_EV_RESIZE: {
         resize_surface(top, e->x, e->y);
         int32_t info[8];
@@ -767,15 +793,6 @@ EXPORT DWORD WINAPI GetQueueStatus(UINT flags)
 }
 EXPORT BOOL WINAPI GetInputState(void) { return GetQueueStatus(0) != 0; }
 EXPORT BOOL WINAPI TranslateMessage(const MSG *m) { return TRUE; }   /* WM_CHAR is posted already */
-EXPORT int WINAPI TranslateAcceleratorA(HWND h, HACCEL a, LPMSG m) { return 0; }
-EXPORT int WINAPI TranslateAcceleratorW(HWND h, HACCEL a, LPMSG m) { return 0; }
-EXPORT BOOL WINAPI IsDialogMessageA(HWND h, LPMSG m) { return FALSE; }
-EXPORT BOOL WINAPI IsDialogMessageW(HWND h, LPMSG m) { return FALSE; }
-EXPORT HACCEL WINAPI LoadAcceleratorsA(HINSTANCE i, LPCSTR n) { return (HACCEL)(uintptr_t)1; }
-EXPORT HACCEL WINAPI LoadAcceleratorsW(HINSTANCE i, LPCWSTR n) { return (HACCEL)(uintptr_t)1; }
-EXPORT HACCEL WINAPI CreateAcceleratorTableA(void *a, int n) { return (HACCEL)(uintptr_t)1; }
-EXPORT HACCEL WINAPI CreateAcceleratorTableW(void *a, int n) { return (HACCEL)(uintptr_t)1; }
-EXPORT BOOL WINAPI DestroyAcceleratorTable(HACCEL a) { return TRUE; }
 EXPORT DWORD WINAPI GetMessageTime(void) { return now(); }
 EXPORT DWORD WINAPI GetMessagePos(void)
 {
@@ -993,6 +1010,7 @@ static LRESULT CALLBACK static_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK edit_proc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK listbox_proc(HWND, UINT, WPARAM, LPARAM);
 
+static LRESULT CALLBACK dlg_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 static void builtin_classes(void)
 {
     static BOOL done;
@@ -1003,6 +1021,7 @@ static void builtin_classes(void)
     add_class("STATIC", 0, static_proc, 0, NULL, NULL, NULL, FALSE);
     add_class("EDIT", CS_DBLCLKS, edit_proc, 0, NULL, NULL, NULL, FALSE);
     add_class("LISTBOX", CS_DBLCLKS, listbox_proc, 0, NULL, NULL, NULL, FALSE);
+    add_class("#32770", CS_DBLCLKS, dlg_wndproc, 32, NULL, (HBRUSH)(COLOR_BTNFACE + 1), NULL, FALSE);   /* dialog boxes */
 }
 
 static void realize(wnd_t *w)
@@ -1024,6 +1043,8 @@ static void realize(wnd_t *w)
         return;
     w->kwin = slot;
     tops[slot] = w;
+    if (w->menu)
+        menu_sync(w);
     resize_surface(w, w->w, w->h);
     invalidate_tree(w, TRUE);
 }
@@ -1036,6 +1057,8 @@ static void unrealize(wnd_t *w)
     tops[w->kwin] = NULL;
     w->kwin = 0;
 }
+
+static HMENU class_menu_load(wclass_t *c, HINSTANCE inst);
 
 static HWND create(DWORD ex, const char *cls_name, const void *name_orig, BOOL wide, DWORD style, int x, int y, int cx,
                    int cy, HWND parent, HMENU menu, HINSTANCE inst, LPVOID param)
@@ -1095,6 +1118,7 @@ static HWND create(DWORD ex, const char *cls_name, const void *name_orig, BOOL w
         BOOL thick = (style & WS_THICKFRAME) != 0;
         int l = thick ? ext[0] : ext[4], t = thick ? ext[1] : ext[5], r = thick ? ext[2] : ext[6], b = thick ? ext[3] : ext[7];
         w->parent = p;                      /* the owner */
+        w->menu = menu ? menu : class_menu_load(cls, inst);
         w->want_x = x;
         w->want_y = y == CW_USEDEFAULT ? 0 : y;
         w->w = cx == CW_USEDEFAULT ? 520 : cx - l - r;
@@ -3096,28 +3120,7 @@ EXPORT int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *r, const RE
 }
 
 /* menus: RibOS does not show menus of Windows programs yet; these keep programs going */
-EXPORT HMENU WINAPI CreateMenu(void) { return (HMENU)alloc(16); }
-EXPORT HMENU WINAPI CreatePopupMenu(void) { return (HMENU)alloc(16); }
-EXPORT BOOL WINAPI DestroyMenu(HMENU m) { return TRUE; }
-EXPORT BOOL WINAPI AppendMenuA(HMENU m, UINT f, UINT_PTR id, LPCSTR s) { return TRUE; }
-EXPORT BOOL WINAPI AppendMenuW(HMENU m, UINT f, UINT_PTR id, LPCWSTR s) { return TRUE; }
-EXPORT BOOL WINAPI InsertMenuA(HMENU m, UINT p, UINT f, UINT_PTR id, LPCSTR s) { return TRUE; }
-EXPORT BOOL WINAPI InsertMenuW(HMENU m, UINT p, UINT f, UINT_PTR id, LPCWSTR s) { return TRUE; }
-EXPORT BOOL WINAPI SetMenu(HWND h, HMENU m) { return TRUE; }
-EXPORT HMENU WINAPI GetMenu(HWND h) { return NULL; }
-EXPORT BOOL WINAPI DrawMenuBar(HWND h) { return TRUE; }
 EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL r) { return (HMENU)(uintptr_t)0x5359534D; }
-EXPORT HMENU WINAPI GetSubMenu(HMENU m, int i) { return NULL; }
-EXPORT DWORD WINAPI CheckMenuItem(HMENU m, UINT id, UINT f) { return 0; }
-EXPORT BOOL WINAPI EnableMenuItem(HMENU m, UINT id, UINT f) { return TRUE; }
-EXPORT BOOL WINAPI CheckMenuRadioItem(HMENU m, UINT a, UINT b, UINT c, UINT f) { return TRUE; }
-EXPORT BOOL WINAPI DeleteMenu(HMENU m, UINT p, UINT f) { return TRUE; }
-EXPORT BOOL WINAPI RemoveMenu(HMENU m, UINT p, UINT f) { return TRUE; }
-EXPORT int WINAPI GetMenuItemCount(HMENU m) { return 0; }
-EXPORT BOOL WINAPI TrackPopupMenu(HMENU m, UINT f, int x, int y, int r, HWND h, const RECT *rc) { return FALSE; }
-EXPORT BOOL WINAPI TrackPopupMenuEx(HMENU m, UINT f, int x, int y, HWND h, void *p) { return FALSE; }
-EXPORT HMENU WINAPI LoadMenuA(HINSTANCE i, LPCSTR n) { return CreateMenu(); }
-EXPORT HMENU WINAPI LoadMenuW(HINSTANCE i, LPCWSTR n) { return CreateMenu(); }
 
 /* the clipboard (text) */
 static char *clip_set;
@@ -3251,8 +3254,6 @@ EXPORT BOOL WINAPI IsCharAlphaNumericA(CHAR c) { return IsCharAlphaA(c) || (c >=
 EXPORT BOOL WINAPI IsCharUpperA(CHAR c) { return c >= 'A' && c <= 'Z'; }
 EXPORT BOOL WINAPI IsCharLowerA(CHAR c) { return c >= 'a' && c <= 'z'; }
 EXPORT BOOL WINAPI IsCharAlphaW(WCHAR c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xC0; }
-EXPORT int WINAPI LoadStringA(HINSTANCE i, UINT id, LPSTR buf, int n) { if (n > 0) buf[0] = 0; return 0; }
-EXPORT int WINAPI LoadStringW(HINSTANCE i, UINT id, LPWSTR buf, int n) { if (n > 0) buf[0] = 0; return 0; }
 EXPORT BOOL WINAPI ExitWindowsEx(UINT f, DWORD r) { return FALSE; }
 EXPORT BOOL WINAPI LockWindowUpdate(HWND h) { return TRUE; }
 EXPORT HWND WINAPI WindowFromPoint(POINT p) { return NULL; }
@@ -3272,4 +3273,5 @@ EXPORT int WINAPI GetKeyNameTextA(LONG lp, LPSTR buf, int n) { if (n > 0) buf[0]
 EXPORT HANDLE WINAPI GetKeyboardLayout(DWORD t) { return (HANDLE)(uintptr_t)0x04090409; }
 EXPORT BOOL WINAPI GetUserObjectInformationW(HANDLE h, int i, PVOID p, DWORD n, LPDWORD need) { return FALSE; }
 EXPORT HANDLE WINAPI GetProcessWindowStation(void) { return (HANDLE)(uintptr_t)0x5753; }
-EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r) { return DestroyWindow(h); }
+
+#include "u32res.c"

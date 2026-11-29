@@ -276,6 +276,12 @@ typedef struct menu_item {
 } menu_item_t;
 typedef struct menu { const char *title; const menu_item_t *items; int count; } menu_t;
 #define MENU(title, items) { title, items, (int)ARRAY_SIZE(items) }
+struct window;
+void      menu_popup(struct window *target, const menu_t *m, int x, int y, int style);
+void      menu_close(void);
+bool      menu_is_open(void);
+struct window *menu_bar_window(int *idx);       /* the window whose menu bar is open */
+enum { POP_BELOW, POP_ABOVE, POP_START };
 
 struct app;
 typedef struct window window_t;

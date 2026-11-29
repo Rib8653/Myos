@@ -86,6 +86,7 @@ OBJ += $(OUT)/programs_blob.o
 ifeq ($(ARCH),arm64)
   WIN_CC      ?= clang
   WIN_LINK    ?= lld-link
+  WIN_RC      ?= llvm-rc
   WIN_CFLAGS  := --target=aarch64-pc-windows-msvc -O2 -ffreestanding -fno-builtin -fno-stack-protector \
                  -mno-stack-arg-probe -fno-math-errno -Wall -Wno-unused-parameter -Iwin32/include
   WIN_DLL_CFLAGS := $(WIN_CFLAGS) -Iinclude -Wno-dll-attribute-on-redeclaration -Wno-empty-body
@@ -206,15 +207,15 @@ $(WOUT)/x64/crt/%.o: win32/crt/%.c $(WIN_HDRS)
 	@mkdir -p $(dir $@)
 	$(WIN_CC) $(WIN_X64_CFLAGS) -c $< -o $@
 
-$(WOUT)/x64/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $(WIN_HDRS) $(WIN_X64_LIBS) $(WOUT)/x64/crt/console.o $(WOUT)/x64/crt/gui.o
+$(WOUT)/x64/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $$(wildcard win32/samples/$$*/*.h) $$(call SAMPLE_RES,$$*) $(WIN_HDRS) $(WIN_X64_LIBS) $(WOUT)/x64/crt/console.o $(WOUT)/x64/crt/gui.o
 	@mkdir -p $(dir $@)
 	$(WIN_CC) $(WIN_X64_CFLAGS) -c $(wildcard win32/samples/$*/*.c) -o $(WOUT)/x64/samples/$*.o
 	if grep -q WinMain $(wildcard win32/samples/$*/*.c); then \
 	    $(WIN_LINK) /nologo /machine:x64 /nodefaultlib /subsystem:windows /entry:WinMainCRTStartup /out:$@ \
-	        $(WOUT)/x64/crt/gui.o $(WOUT)/x64/samples/$*.o $(WIN_X64_LIBS); \
+	        $(WOUT)/x64/crt/gui.o $(WOUT)/x64/samples/$*.o $(call SAMPLE_RES,$*) $(WIN_X64_LIBS); \
 	else \
 	    $(WIN_LINK) /nologo /machine:x64 /nodefaultlib /subsystem:console /entry:mainCRTStartup /out:$@ \
-	        $(WOUT)/x64/crt/console.o $(WOUT)/x64/samples/$*.o $(WIN_X64_LIBS); \
+	        $(WOUT)/x64/crt/console.o $(WOUT)/x64/samples/$*.o $(call SAMPLE_RES,$*) $(WIN_X64_LIBS); \
 	fi
 	@echo "Built $@ (x64)"
 
@@ -222,16 +223,22 @@ $(WOUT)/crt/%.o: win32/crt/%.c $(WIN_HDRS)
 	@mkdir -p $(dir $@)
 	$(WIN_CC) $(WIN_CFLAGS) -c $< -o $@
 
+# a sample's resources: a .rc file next to its .c, compiled with llvm-rc
+SAMPLE_RES = $(if $(wildcard win32/samples/$(1)/*.rc),$(WOUT)/res/$(1).res)
+$(WOUT)/res/%.res: $$(wildcard win32/samples/$$*/*.rc) $$(wildcard win32/samples/$$*/*.h) win32/include/winres.h
+	@mkdir -p $(dir $@)
+	$(WIN_RC) -I win32/include -I win32/samples/$* -fo $@ $(wildcard win32/samples/$*/*.rc)
+
 # a sample with a WinMain is a GUI program; otherwise a console one
-$(WOUT)/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $(WIN_HDRS) $(WIN_DLL_FILES) $(WOUT)/crt/console.o $(WOUT)/crt/gui.o
+$(WOUT)/samples/%.exe: $$(wildcard win32/samples/$$*/*.c) $$(wildcard win32/samples/$$*/*.h) $$(call SAMPLE_RES,$$*) $(WIN_HDRS) $(WIN_DLL_FILES) $(WOUT)/crt/console.o $(WOUT)/crt/gui.o
 	@mkdir -p $(dir $@)
 	$(WIN_CC) $(WIN_CFLAGS) -c $(wildcard win32/samples/$*/*.c) -o $(WOUT)/samples/$*.o
 	if grep -q WinMain $(wildcard win32/samples/$*/*.c); then \
 	    $(WIN_LINK) /nologo /machine:arm64 /nodefaultlib /subsystem:windows /entry:WinMainCRTStartup /out:$@ \
-	        $(WOUT)/crt/gui.o $(WOUT)/samples/$*.o $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
+	        $(WOUT)/crt/gui.o $(WOUT)/samples/$*.o $(call SAMPLE_RES,$*) $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
 	else \
 	    $(WIN_LINK) /nologo /machine:arm64 /nodefaultlib /subsystem:console /entry:mainCRTStartup /out:$@ \
-	        $(WOUT)/crt/console.o $(WOUT)/samples/$*.o $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
+	        $(WOUT)/crt/console.o $(WOUT)/samples/$*.o $(call SAMPLE_RES,$*) $(patsubst %,$(WOUT)/%.lib,$(WIN_DLLS)); \
 	fi
 	@echo "Built $@"
 
@@ -345,6 +352,7 @@ test-windows: $(TARGET)
 	grep -q "WinHello.exe (pid [0-9]*) ended, code 0" $(OUT)/test-windows/serial.log
 	grep -q "started Snake.exe" $(OUT)/test-windows/serial.log
 	grep -q "Threads.exe (pid [0-9]*) ended, code 0" $(OUT)/test-windows/serial.log
+	grep -q "started Resource Demo.exe" $(OUT)/test-windows/serial.log
 	grep -q "started Win32 Demo.exe" $(OUT)/test-windows/serial.log
 	! grep -q "crashed" $(OUT)/test-windows/serial.log
 

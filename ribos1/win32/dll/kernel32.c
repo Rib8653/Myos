@@ -150,6 +150,91 @@ EXPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
     return GetModuleHandleA(n);
 }
 
+/* ---- resources: the .rsrc section's three levels (type, name, language) ------------------- */
+
+static const uint8_t *rsrc_root(HMODULE m, uint32_t *size)
+{
+    const uint8_t *b = (const uint8_t *)(m ? m : GetModuleHandleA(NULL));
+    if (!b || b[0] != 'M' || b[1] != 'Z')
+        return NULL;
+    const uint8_t *nt = b + *(const uint32_t *)(b + 0x3C), *opt = nt + 24;
+    uint32_t ndirs = *(const uint32_t *)(opt + 108), rva = ndirs > 2 ? *(const uint32_t *)(opt + 112 + 16) : 0;
+    *size = ndirs > 2 ? *(const uint32_t *)(opt + 116 + 16) : 0;
+    return rva ? b + rva : NULL;
+}
+
+/* is entry e's name the one asked for (a number from MAKEINTRESOURCE, or a string)? */
+static BOOL rsrc_name_is(const uint8_t *root, uint32_t name, LPCWSTR want)
+{
+    if (IS_INTRESOURCE(want))
+        return !(name & 0x80000000) && (name & 0xFFFF) == (uintptr_t)want;
+    if (!(name & 0x80000000))
+        return FALSE;
+    const uint16_t *s = (const uint16_t *)(root + (name & 0x7FFFFFFF));
+    int n = s[0], i = 0;
+    if (want[0] == '#') {                                   /* "#12" means number 12 */
+        uint32_t v = 0;
+        for (const WCHAR *c = want + 1; *c >= '0' && *c <= '9'; c++)
+            v = v * 10 + (*c - '0');
+        return !(name & 0x80000000) && (name & 0xFFFF) == v;
+    }
+    for (; i < n && want[i]; i++)
+        if (w_toupper(s[1 + i]) != w_toupper(want[i]))
+            return FALSE;
+    return i == n && !want[i];
+}
+
+static const uint8_t *rsrc_find(const uint8_t *root, const uint8_t *dir, LPCWSTR want, BOOL any)
+{
+    uint16_t n = *(const uint16_t *)(dir + 12) + *(const uint16_t *)(dir + 14);
+    for (int i = 0; i < n; i++) {
+        uint32_t name = *(const uint32_t *)(dir + 16 + 8 * i), off = *(const uint32_t *)(dir + 20 + 8 * i);
+        if (any || rsrc_name_is(root, name, want))
+            return root + (off & 0x7FFFFFFF);
+    }
+    return NULL;
+}
+
+EXPORT HRSRC WINAPI FindResourceExW(HMODULE m, LPCWSTR type, LPCWSTR name, WORD lang)
+{
+    uint32_t size;
+    const uint8_t *root = rsrc_root(m, &size), *d;
+    if (!root || !(d = rsrc_find(root, root, type, FALSE)) || !(d = rsrc_find(root, d, name, FALSE)) ||
+        !(d = rsrc_find(root, d, NULL, TRUE))) {
+        last_error = ERROR_RESOURCE_NAME_NOT_FOUND;
+        return NULL;
+    }
+    return (HRSRC)d;                                        /* the data entry: RVA, size, code page */
+}
+EXPORT HRSRC WINAPI FindResourceW(HMODULE m, LPCWSTR name, LPCWSTR type) { return FindResourceExW(m, type, name, 0); }
+static LPCWSTR wide_name(LPCSTR s, WCHAR *buf)
+{
+    if (IS_INTRESOURCE(s))
+        return (LPCWSTR)s;
+    w_from_utf8(s, -1, buf, 128);
+    return buf;
+}
+EXPORT HRSRC WINAPI FindResourceA(HMODULE m, LPCSTR name, LPCSTR type)
+{
+    WCHAR a[128], b[128];
+    return FindResourceExW(m, wide_name(type, a), wide_name(name, b), 0);
+}
+EXPORT HRSRC WINAPI FindResourceExA(HMODULE m, LPCSTR type, LPCSTR name, WORD lang)
+{
+    WCHAR a[128], b[128];
+    return FindResourceExW(m, wide_name(type, a), wide_name(name, b), lang);
+}
+EXPORT HGLOBAL WINAPI LoadResource(HMODULE m, HRSRC r)
+{
+    if (!r)
+        return NULL;
+    const uint8_t *base = (const uint8_t *)(m ? m : GetModuleHandleA(NULL));
+    return (HGLOBAL)(base + *(const uint32_t *)r);
+}
+EXPORT LPVOID WINAPI LockResource(HGLOBAL h) { return h; }
+EXPORT BOOL WINAPI FreeResource(HGLOBAL h) { return TRUE; }
+EXPORT DWORD WINAPI SizeofResource(HMODULE m, HRSRC r) { return r ? *(const uint32_t *)((const uint8_t *)r + 4) : 0; }
+
 EXPORT BOOL WINAPI GetModuleHandleExW(DWORD flags, LPCWSTR name, HMODULE *out)
 {
     if (flags & 4) {                        /* FROM_ADDRESS */

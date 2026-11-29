@@ -48,6 +48,9 @@ enum {
     SYS_THREAD_EXIT,        /* (): this thread ends; the process goes on               */
     SYS_YIELD,              /* (): let other threads and programs run                  */
     SYS_THREAD_KILL,        /* (thread id): 0, or -1                                   */
+    SYS_WIN_MENU,           /* (win, menu, bytes): the window's menu bar (0 bytes: none) */
+    SYS_POPUP_MENU,         /* (win, menu, bytes, x, y): a popup at screen x, y; the choice
+                               comes as RIBOS_EV_COMMAND, or RIBOS_EV_MENU_CLOSED       */
     SYS_COUNT
 };
 
@@ -80,7 +83,19 @@ enum {
     RIBOS_EV_RESIZE,        /* the user changed the client size to x, y      */
     RIBOS_EV_WHEEL,         /* reserved                                      */
     RIBOS_EV_ACTIVATE,      /* key = 1: the window became active, 0: not     */
+    RIBOS_EV_COMMAND,       /* key: the menu item chosen                     */
+    RIBOS_EV_MENU_CLOSED,   /* a popup menu closed with nothing chosen       */
 };
+
+/* SYS_WIN_MENU and SYS_POPUP_MENU take a menu as records:
+ *   u8 kind (RIBOS_MENU_*), u8 flags (RIBOS_MF_*), u32 id, u16 bytes, UTF-8 text
+ * A SUB record opens a submenu (its text is the title) until the matching END.
+ * For a menu bar, the top-level records are its titles. */
+enum { RIBOS_MENU_ITEM, RIBOS_MENU_SEP, RIBOS_MENU_SUB, RIBOS_MENU_END };
+#define RIBOS_MF_CHECKED  1
+#define RIBOS_MF_DISABLED 2
+#define RIBOS_MF_RADIO    4
+#define RIBOS_MF_DEFAULT  8
 
 typedef struct {
     int32_t type;

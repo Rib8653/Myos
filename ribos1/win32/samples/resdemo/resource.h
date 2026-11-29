@@ -1,0 +1,21 @@
+/* Resource Demo: the numbers its resources and code share */
+#define IDR_MAINMENU   100
+#define IDR_ACCEL      101
+#define IDR_POPUP      102
+#define IDD_ABOUT      200
+#define IDD_SETTINGS   201
+#define IDC_NAME       300
+#define IDC_BOLD       301
+#define IDC_RED        302
+#define IDC_GREEN      303
+#define IDC_BLUE       304
+#define IDM_NEW        1001
+#define IDM_SETTINGS   1002
+#define IDM_EXIT       1003
+#define IDM_COUNT_UP   1004
+#define IDM_COUNT_DOWN 1005
+#define IDM_BIG        1006
+#define IDM_ABOUT      1007
+#define IDS_TITLE      1
+#define IDS_HELLO      2
+#define IDS_HINT       3

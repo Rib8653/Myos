@@ -1122,6 +1122,156 @@ WINGDIAPI BOOL     WINAPI RestoreDC(HDC dc, int which);
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show);
 
+/* ---- menus, accelerators and dialog boxes (user32.dll) --------------------------------- */
+#define MF_STRING       0x0000
+#define MF_BYCOMMAND    0x0000
+#define MF_ENABLED      0x0000
+#define MF_UNCHECKED    0x0000
+#define MF_GRAYED       0x0001
+#define MF_DISABLED     0x0002
+#define MF_BITMAP       0x0004
+#define MF_CHECKED      0x0008
+#define MF_POPUP        0x0010
+#define MF_MENUBARBREAK 0x0020
+#define MF_MENUBREAK    0x0040
+#define MF_END          0x0080
+#define MF_OWNERDRAW    0x0100
+#define MF_BYPOSITION   0x0400
+#define MF_SEPARATOR    0x0800
+#define MF_DEFAULT      0x1000
+#define MFT_STRING      MF_STRING
+#define MFT_SEPARATOR   MF_SEPARATOR
+#define MFT_RADIOCHECK  0x0200
+#define MFS_GRAYED      0x0003
+#define MFS_DISABLED    MFS_GRAYED
+#define MFS_CHECKED     MF_CHECKED
+#define MFS_ENABLED     0
+#define MFS_DEFAULT     MF_DEFAULT
+#define MIIM_STATE      0x0001
+#define MIIM_ID         0x0002
+#define MIIM_SUBMENU    0x0004
+#define MIIM_CHECKMARKS 0x0008
+#define MIIM_TYPE       0x0010
+#define MIIM_DATA       0x0020
+#define MIIM_STRING     0x0040
+#define MIIM_BITMAP     0x0080
+#define MIIM_FTYPE      0x0100
+#define TPM_LEFTALIGN   0x0000
+#define TPM_RIGHTBUTTON 0x0002
+#define TPM_NONOTIFY    0x0080
+#define TPM_RETURNCMD   0x0100
+#define WM_CONTEXTMENU  0x007B
+#define WM_INITMENU     0x0116
+#define WM_INITMENUPOPUP 0x0117
+#define WM_MENUSELECT   0x011F
+typedef struct {
+    UINT cbSize, fMask, fType, fState, wID; HMENU hSubMenu; HBITMAP hbmpChecked, hbmpUnchecked;
+    ULONG_PTR dwItemData; LPSTR dwTypeData; UINT cch; HBITMAP hbmpItem;
+} MENUITEMINFOA, *LPMENUITEMINFOA;
+typedef struct {
+    UINT cbSize, fMask, fType, fState, wID; HMENU hSubMenu; HBITMAP hbmpChecked, hbmpUnchecked;
+    ULONG_PTR dwItemData; LPWSTR dwTypeData; UINT cch; HBITMAP hbmpItem;
+} MENUITEMINFOW, *LPMENUITEMINFOW;
+typedef const MENUITEMINFOA *LPCMENUITEMINFOA;
+typedef const MENUITEMINFOW *LPCMENUITEMINFOW;
+WINUSERAPI HMENU WINAPI CreateMenu(void);
+WINUSERAPI HMENU WINAPI CreatePopupMenu(void);
+WINUSERAPI BOOL  WINAPI DestroyMenu(HMENU m);
+WINUSERAPI BOOL  WINAPI AppendMenuA(HMENU m, UINT flags, UINT_PTR id, LPCSTR text);
+WINUSERAPI BOOL  WINAPI AppendMenuW(HMENU m, UINT flags, UINT_PTR id, LPCWSTR text);
+WINUSERAPI BOOL  WINAPI InsertMenuA(HMENU m, UINT pos, UINT flags, UINT_PTR id, LPCSTR text);
+WINUSERAPI BOOL  WINAPI ModifyMenuA(HMENU m, UINT pos, UINT flags, UINT_PTR id, LPCSTR text);
+WINUSERAPI BOOL  WINAPI DeleteMenu(HMENU m, UINT pos, UINT flags);
+WINUSERAPI BOOL  WINAPI RemoveMenu(HMENU m, UINT pos, UINT flags);
+WINUSERAPI BOOL  WINAPI SetMenu(HWND h, HMENU m);
+WINUSERAPI HMENU WINAPI GetMenu(HWND h);
+WINUSERAPI BOOL  WINAPI DrawMenuBar(HWND h);
+WINUSERAPI HMENU WINAPI GetSubMenu(HMENU m, int pos);
+WINUSERAPI int   WINAPI GetMenuItemCount(HMENU m);
+WINUSERAPI UINT  WINAPI GetMenuItemID(HMENU m, int pos);
+WINUSERAPI UINT  WINAPI GetMenuState(HMENU m, UINT id, UINT flags);
+WINUSERAPI DWORD WINAPI CheckMenuItem(HMENU m, UINT id, UINT flags);
+WINUSERAPI BOOL  WINAPI EnableMenuItem(HMENU m, UINT id, UINT flags);
+WINUSERAPI BOOL  WINAPI CheckMenuRadioItem(HMENU m, UINT first, UINT last, UINT check, UINT flags);
+WINUSERAPI BOOL  WINAPI TrackPopupMenu(HMENU m, UINT flags, int x, int y, int res, HWND h, const RECT *r);
+WINUSERAPI HMENU WINAPI LoadMenuA(HINSTANCE inst, LPCSTR name);
+WINUSERAPI HMENU WINAPI LoadMenuW(HINSTANCE inst, LPCWSTR name);
+WINUSERAPI BOOL  WINAPI InsertMenuItemA(HMENU m, UINT item, BOOL bypos, LPCMENUITEMINFOA mi);
+WINUSERAPI BOOL  WINAPI GetMenuItemInfoA(HMENU m, UINT item, BOOL bypos, LPMENUITEMINFOA mi);
+WINUSERAPI BOOL  WINAPI SetMenuItemInfoA(HMENU m, UINT item, BOOL bypos, LPCMENUITEMINFOA mi);
+
+#define FVIRTKEY  0x01
+#define FNOINVERT 0x02
+#define FSHIFT    0x04
+#define FCONTROL  0x08
+#define FALT      0x10
+typedef struct { BYTE fVirt; WORD key, cmd; } ACCEL, *LPACCEL;
+WINUSERAPI HACCEL WINAPI LoadAcceleratorsA(HINSTANCE inst, LPCSTR name);
+WINUSERAPI HACCEL WINAPI LoadAcceleratorsW(HINSTANCE inst, LPCWSTR name);
+WINUSERAPI HACCEL WINAPI CreateAcceleratorTableA(LPACCEL a, int n);
+WINUSERAPI BOOL   WINAPI DestroyAcceleratorTable(HACCEL a);
+WINUSERAPI int    WINAPI TranslateAcceleratorA(HWND h, HACCEL a, LPMSG m);
+WINUSERAPI int    WINAPI TranslateAcceleratorW(HWND h, HACCEL a, LPMSG m);
+WINUSERAPI int    WINAPI LoadStringA(HINSTANCE inst, UINT id, LPSTR buf, int n);
+WINUSERAPI int    WINAPI LoadStringW(HINSTANCE inst, UINT id, LPWSTR buf, int n);
+
+typedef INT_PTR (CALLBACK *DLGPROC)(HWND, UINT, WPARAM, LPARAM);
+#define DS_SETFONT     0x40
+#define DS_MODALFRAME  0x80
+#define DS_CENTER      0x0800
+#define DS_SHELLFONT   (DS_SETFONT | 0x0008)
+#define DWLP_MSGRESULT 0
+#define DWLP_DLGPROC   8
+#define DWLP_USER      16
+typedef struct { DWORD style, dwExtendedStyle; WORD cdit; short x, y, cx, cy; } DLGTEMPLATE, *LPDLGTEMPLATE;
+typedef const DLGTEMPLATE *LPCDLGTEMPLATEA, *LPCDLGTEMPLATEW;
+WINUSERAPI INT_PTR WINAPI DialogBoxParamA(HINSTANCE inst, LPCSTR name, HWND parent, DLGPROC proc, LPARAM lp);
+WINUSERAPI INT_PTR WINAPI DialogBoxParamW(HINSTANCE inst, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM lp);
+WINUSERAPI INT_PTR WINAPI DialogBoxIndirectParamA(HINSTANCE inst, LPCDLGTEMPLATEA t, HWND parent, DLGPROC proc, LPARAM lp);
+WINUSERAPI HWND    WINAPI CreateDialogParamA(HINSTANCE inst, LPCSTR name, HWND parent, DLGPROC proc, LPARAM lp);
+WINUSERAPI HWND    WINAPI CreateDialogParamW(HINSTANCE inst, LPCWSTR name, HWND parent, DLGPROC proc, LPARAM lp);
+WINUSERAPI BOOL    WINAPI EndDialog(HWND h, INT_PTR result);
+WINUSERAPI BOOL    WINAPI IsDialogMessageA(HWND h, LPMSG m);
+WINUSERAPI BOOL    WINAPI MapDialogRect(HWND h, LPRECT r);
+WINUSERAPI LONG    WINAPI GetDialogBaseUnits(void);
+WINUSERAPI BOOL    WINAPI CheckRadioButton(HWND h, int first, int last, int check);
+#define DialogBoxA(i, n, p, f) DialogBoxParamA(i, n, p, f, 0)
+#define DialogBoxW(i, n, p, f) DialogBoxParamW(i, n, p, f, 0)
+#define CreateDialogA(i, n, p, f) CreateDialogParamA(i, n, p, f, 0)
+#define CreateDialogW(i, n, p, f) CreateDialogParamW(i, n, p, f, 0)
+#ifdef UNICODE
+#define DialogBox DialogBoxW
+#define DialogBoxParam DialogBoxParamW
+#define LoadMenu LoadMenuW
+#define LoadString LoadStringW
+#define LoadAccelerators LoadAcceleratorsW
+#define AppendMenu AppendMenuW
+#else
+#define DialogBox DialogBoxA
+#define DialogBoxParam DialogBoxParamA
+#define LoadMenu LoadMenuA
+#define LoadString LoadStringA
+#define LoadAccelerators LoadAcceleratorsA
+#define AppendMenu AppendMenuA
+#endif
+
+/* ---- resources (kernel32.dll) -------------------------------------------------------- */
+#define IS_INTRESOURCE(r) ((((ULONG_PTR)(r)) >> 16) == 0)
+#define RT_CURSOR       MAKEINTRESOURCE(1)
+#define RT_BITMAP       MAKEINTRESOURCE(2)
+#define RT_ICON         MAKEINTRESOURCE(3)
+#define RT_MENU         MAKEINTRESOURCE(4)
+#define RT_DIALOG       MAKEINTRESOURCE(5)
+#define RT_STRING       MAKEINTRESOURCE(6)
+#define RT_ACCELERATOR  MAKEINTRESOURCE(9)
+#define RT_RCDATA       MAKEINTRESOURCE(10)
+#define ERROR_RESOURCE_NAME_NOT_FOUND 1814
+WINBASEAPI HRSRC   WINAPI FindResourceA(HMODULE m, LPCSTR name, LPCSTR type);
+WINBASEAPI HRSRC   WINAPI FindResourceW(HMODULE m, LPCWSTR name, LPCWSTR type);
+WINBASEAPI HGLOBAL WINAPI LoadResource(HMODULE m, HRSRC r);
+WINBASEAPI LPVOID  WINAPI LockResource(HGLOBAL h);
+WINBASEAPI DWORD   WINAPI SizeofResource(HMODULE m, HRSRC r);
+
 /* ---- the registry (advapi32.dll) --------------------------------------------------- */
 typedef LONG LSTATUS;
 typedef DWORD REGSAM;

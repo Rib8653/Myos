@@ -36,13 +36,8 @@ enum {
 };
 
 /* menu.c: pop-up menus, menu bars and the Start menu */
-enum { POP_BELOW, POP_ABOVE, POP_START };
-void      menu_popup(window_t *target, const menu_t *m, int x, int y, int style);
 void      menu_bar_open(window_t *w, int idx);
-void      menu_close(void);
-bool      menu_is_open(void);
 bool      menu_start_is_open(void);
-window_t *menu_bar_window(int *idx);           /* the window whose menu bar is open */
 bool      menu_press(void);                    /* true: the press was the menu's */
 void      menu_release(void);
 void      menu_move(void);

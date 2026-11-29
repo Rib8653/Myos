@@ -34,3 +34,16 @@ wait 1
 key ret
 wait 4
 shot 52-windemo
+key ctrl-esc
+wait 1
+keys resource demo
+wait 1
+key ret
+wait 4
+key ctrl-u
+key ctrl-u
+key f1
+wait 2
+shot 53-resdemo-about
+key ret
+wait 1
