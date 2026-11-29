@@ -155,6 +155,7 @@ typedef struct {
     char cmdline[512];              /* "C:\Program Files\x\prog.exe" arguments */
     char exe_path[260];             /* C:\Program Files\x\prog.exe */
     char cwd[260];                  /* "/" and the current folder it starts in (a RibOS path), or "" */
+    uint32_t ncpus, pad;            /* processors running */
     ribos_pe_module_t mods[RIBOS_PE_MAX_MODS];
     struct { uint64_t fn, module; } init[RIBOS_PE_MAX_INIT];  /* fn(module, 1, 0) */
 } ribos_pe_start_t;

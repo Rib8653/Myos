@@ -27,11 +27,33 @@ static void set_priority(uintptr_t reg_base, int intid, uint8_t prio)
     mmio_write32(reg, v);
 }
 
-void gic_init(void)
+/* GICv3: each processor has its own redistributor; find the one whose
+ * affinity matches this processor's MPIDR */
+static uintptr_t redist_of[MAX_CPUS];
+
+static uintptr_t my_redist(void)
+{
+    int c = cpu_id();
+    if (redist_of[c])
+        return redist_of[c];
+    uint64_t mpidr = sysreg_read(mpidr_el1);
+    uint32_t aff = (uint32_t)((mpidr & 0xFFFFFF) | ((mpidr >> 8) & 0xFF000000));
+    uintptr_t rd = plat.gic_redist;
+    for (int i = 0; i < 64; i++) {
+        uint64_t typer = (uint64_t)mmio_read32(rd + 8) | (uint64_t)mmio_read32(rd + 12) << 32;
+        if ((uint32_t)(typer >> 32) == aff)
+            return redist_of[c] = rd;
+        if (typer & (1 << 4))                   /* the last one */
+            break;
+        rd += (typer & 2) ? 0x40000 : 0x20000;  /* with virtual LPIs the frames are twice as big */
+    }
+    return redist_of[c] = plat.gic_redist;
+}
+
+void gic_cpu_init(void)
 {
     if (plat.gic_version == 3) {
-        mmio_write32(plat.gic_dist + GICD_CTLR, (1 << 4) | (1 << 1) | 1);   /* ARE, Group 1, Group 0 */
-        uintptr_t rd = plat.gic_redist;
+        uintptr_t rd = my_redist();
         mmio_write32(rd + GICR_WAKER, mmio_read32(rd + GICR_WAKER) & ~2u);
         for (int i = 0; i < 1000000 && (mmio_read32(rd + GICR_WAKER) & 4); i++)
             ;
@@ -44,17 +66,25 @@ void gic_init(void)
         sysreg_write(s3_0_c12_c12_7, 1);                                  /* ICC_IGRPEN1_EL1 */
         __asm__ volatile("isb");
     } else {
-        mmio_write32(plat.gic_dist + GICD_CTLR, 1);
-        mmio_write32(plat.gic_cpu + GICC_PMR, 0xF0);
+        mmio_write32(plat.gic_cpu + GICC_PMR, 0xF0);                      /* banked: this processor's */
         mmio_write32(plat.gic_cpu + GICC_CTLR, 1);
     }
+}
+
+void gic_init(void)
+{
+    if (plat.gic_version == 3)
+        mmio_write32(plat.gic_dist + GICD_CTLR, (1 << 4) | (1 << 1) | 1);   /* ARE, Group 1, Group 0 */
+    else
+        mmio_write32(plat.gic_dist + GICD_CTLR, 1);
+    gic_cpu_init();
 }
 
 void gic_enable(int intid)
 {
     if (plat.gic_version == 3 && intid < 32) {
-        set_priority(plat.gic_redist + GICR_IPRIORITYR, intid, 0xA0);
-        mmio_write32(plat.gic_redist + GICR_ISENABLER0, 1u << intid);
+        set_priority(my_redist() + GICR_IPRIORITYR, intid, 0xA0);
+        mmio_write32(my_redist() + GICR_ISENABLER0, 1u << intid);
     } else {
         set_priority(plat.gic_dist + GICD_IPRIORITYR, intid, 0xA0);
         mmio_write32(plat.gic_dist + GICD_ISENABLER + (intid / 32) * 4, 1u << (intid % 32));

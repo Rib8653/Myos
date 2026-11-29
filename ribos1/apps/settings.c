@@ -239,6 +239,8 @@ static void page_about(window_t *w)
     int y = 92;
     label_value(w, y, "Device name", name);
     label_value(w, y += 24, "Processor", cpu);
+    ksnprintf(buf, sizeof buf, "%d", cpu_count());
+    label_value(w, y += 24, "Processors", buf);
     ksnprintf(buf, sizeof buf, "%u MB", (unsigned)(boot_info.mem_kb / 1024));
     label_value(w, y += 24, "Installed RAM", buf);
     ksnprintf(buf, sizeof buf, "%s, %s-based PC", arch_name(), !strcmp(arch_name(), "arm64") ? "ARM64" : "x86");

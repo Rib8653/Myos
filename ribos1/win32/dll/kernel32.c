@@ -2539,8 +2539,9 @@ EXPORT void WINAPI GetSystemInfo(LPSYSTEM_INFO si)
     si->dwPageSize = 4096;
     si->lpMinimumApplicationAddress = (LPVOID)RIBOS_USER_BASE;
     si->lpMaximumApplicationAddress = (LPVOID)(RIBOS_USER_BASE + (1ULL << 30));
-    si->dwActiveProcessorMask = 1;
-    si->dwNumberOfProcessors = 1;
+    DWORD n = start && start->ncpus ? start->ncpus : 1;
+    si->dwActiveProcessorMask = (1u << n) - 1;
+    si->dwNumberOfProcessors = n;
     si->dwAllocationGranularity = 65536;
     si->wProcessorLevel = 8;
 }

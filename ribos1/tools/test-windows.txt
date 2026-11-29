@@ -54,3 +54,10 @@ wait 1
 key ret
 wait 4
 shot 54-controls
+key ctrl-esc
+wait 1
+keys regedit
+wait 1
+key ret
+wait 4
+shot 55-regedit

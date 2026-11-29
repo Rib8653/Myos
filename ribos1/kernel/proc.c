@@ -84,13 +84,15 @@ struct proc {
     char dns_name[128];
     int dns_state;                  /* 0 looking, 1 found, -1 not found */
     uint32_t dns_ip;
+    bool on_cpu;                    /* running on some processor right now */
 };
 
 #define LEADER(p) ((p)->leader ? (p)->leader : (p))
 
 static proc_t *procs[MAX_PROCS];
 static int nprocs, next_pid = 100, rr;
-static proc_t *current;
+static proc_t *running_on[MAX_CPUS];  /* what each processor is running */
+#define current (running_on[cpu_id()])
 static uint32_t cpu_total;
 
 /* programs, not counting their extra threads */
@@ -319,6 +321,7 @@ static proc_t *spawn_pe(const char *name, file_t *f, const char *args, window_t 
     p->windows = true;
     p->pe_start = r.start;
     ribos_pe_start_t *st = (ribos_pe_start_t *)(uintptr_t)(p->mem + (uintptr_t)(r.start - RIBOS_USER_BASE));
+    st->ncpus = cpu_count();
     if (proc_spawn_cwd)                     /* "/" then the folder: "/" alone is the top folder */
         ksnprintf(st->cwd, sizeof st->cwd, "/%s", proc_spawn_cwd);
     p->missing = r.missing;
@@ -1355,18 +1358,36 @@ static void finish(proc_t *p, bool crashed)
     wm_invalidate();
 }
 
+/* a dead process can go once nothing runs it: none of its threads is
+ * running on a processor (they share its memory), and none is left */
+static bool keep(proc_t *p)
+{
+    if (p->state != P_DEAD || p->on_cpu)
+        return true;
+    if (!p->leader)
+        for (int i = 0; i < nprocs; i++)
+            if (procs[i]->leader == p && (procs[i]->state != P_DEAD || procs[i]->on_cpu))
+                return true;
+    return false;
+}
+
 static void reap(void)
 {
     int n = 0;
+    bool gone[MAX_PROCS];
+    for (int i = 0; i < nprocs; i++)
+        gone[i] = !keep(procs[i]);
     for (int i = 0; i < nprocs; i++) {
         proc_t *p = procs[i];
-        if (p->state != P_DEAD || p == current) {
+        if (!gone[i]) {
             procs[n++] = p;
             continue;
         }
-        arch_as_destroy(p->as);
-        pe_free_missing(p->missing, p->nmissing);
-        kfree(p->raw);
+        if (!p->leader) {                       /* threads share these with their process */
+            arch_as_destroy(p->as);
+            pe_free_missing(p->missing, p->nmissing);
+            kfree(p->raw);
+        }
         kfree(p);
     }
     nprocs = n;
@@ -1456,6 +1477,27 @@ static void wake(proc_t *p, uint32_t now)
     }
 }
 
+/* run p on this processor for a time slice (the kernel lock is let go while
+ * it runs) */
+static void run(proc_t *p)
+{
+    p->on_cpu = true;
+    current = p;
+    uint32_t t0 = timer_ms();
+    int reason = arch_user_run(p->as, p->frame, SLICE_MS);
+    uint32_t spent = timer_ms() - t0;
+    LEADER(p)->cpu_ms += spent;
+    cpu_total += spent;
+    current = NULL;
+    p->on_cpu = false;
+    if (p->state == P_DEAD || LEADER(p)->state == P_DEAD)
+        return;                                 /* ended while it ran */
+    if (reason == USER_EXITED)
+        finish(p, false);
+    else if (reason == USER_FAULT)
+        finish(p, true);
+}
+
 void proc_schedule(void)
 {
     if (!nprocs)
@@ -1472,23 +1514,22 @@ void proc_schedule(void)
         }
         wake(procs[i], now);
     }
+    if (cpu_count() > 1) {                      /* the other processors run the programs */
+        for (int i = 0; i < nprocs; i++)
+            if (procs[i]->state == P_READY && !procs[i]->on_cpu) {
+                smp_kick();
+                break;
+            }
+        reap();
+        return;
+    }
     uint32_t start = timer_ms();
     for (int k = 0; k < nprocs; k++) {
         int i = (rr + k) % nprocs;
         proc_t *p = procs[i];
-        if (p->state != P_READY)
+        if (p->state != P_READY || p->on_cpu)
             continue;
-        current = p;
-        uint32_t t0 = timer_ms();
-        int reason = arch_user_run(p->as, p->frame, SLICE_MS);
-        uint32_t spent = timer_ms() - t0;
-        LEADER(p)->cpu_ms += spent;
-        cpu_total += spent;
-        current = NULL;
-        if (reason == USER_EXITED)
-            finish(p, false);
-        else if (reason == USER_FAULT)
-            finish(p, true);
+        run(p);
         if (timer_ms() - start >= BUDGET_MS) {
             rr = i + 1;
             break;
@@ -1498,8 +1539,34 @@ void proc_schedule(void)
     reap();
 }
 
+/* another processor: run one program that is ready and not running anywhere
+ * else for a time slice; false if there was none */
+static int worker_rr;
+bool proc_run_one(void)
+{
+    for (int k = 0; k < nprocs; k++) {
+        int i = (worker_rr + k) % nprocs;
+        proc_t *p = procs[i];
+        if (p->state != P_READY || p->on_cpu)
+            continue;
+        worker_rr = i + 1;
+        run(p);
+        return true;
+    }
+    return false;
+}
+
+/* the running program was ended from elsewhere: stop it at once */
+bool proc_current_stopped(void)
+{
+    proc_t *p = current;
+    return p && (p->state == P_DEAD || LEADER(p)->state == P_DEAD);
+}
+
 bool proc_busy(void)
 {
+    if (cpu_count() > 1)
+        return false;                           /* the other processors run them */
     for (int i = 0; i < nprocs; i++)
         if (procs[i]->state == P_READY)
             return true;

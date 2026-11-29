@@ -9,12 +9,16 @@ typedef struct { uint64_t r[21]; } kctx_t;
 int  user_resume(void *frame, kctx_t *k);
 void user_exit(kctx_t *k, int reason) __attribute__((noreturn));
 
-static kctx_t kctx;
-static frame_t *saved;
-static uint32_t slice_start, slice_len;
-static bool running;
-static char fault[160];
-static uint64_t fault_pc;
+/* what each processor is running */
+static struct {
+    kctx_t kctx;
+    frame_t *saved;
+    uint32_t slice_start, slice_len;
+    bool running;
+    char fault[160];
+    uint64_t fault_pc;
+} cpus[MAX_CPUS];
+#define ME (&cpus[cpu_id()])
 
 #define BLOCK       0x1
 #define TABLE       0x3
@@ -89,18 +93,22 @@ void arch_frame_set_reg(void *frame, int reg, uint64_t value) { if (reg >= 0 && 
 
 static void flush_tlb(void) { __asm__ volatile("dsb ish; tlbi vmalle1; dsb ish; isb" ::: "memory"); }
 
+/* Runs a program until it stops (see user.S). The caller holds the kernel
+ * lock; it is let go while the program runs and taken back by whatever
+ * brings the processor back into the kernel (user_exception). */
 int arch_user_run(void *p, void *frame, uint32_t slice_ms)
 {
     as_t *as = p;
     uint32_t daif = irq_save();
-    saved = frame;
-    slice_start = timer_ms();
-    slice_len = slice_ms;
+    ME->saved = frame;
+    ME->slice_start = timer_ms();
+    ME->slice_len = slice_ms;
     sysreg_write(ttbr0_el1, (uint64_t)as->l0);
     flush_tlb();
-    running = true;
-    int reason = user_resume(frame, &kctx);
-    running = false;
+    ME->running = true;
+    kernel_unlock();
+    int reason = user_resume(frame, &ME->kctx);
+    ME->running = false;
     sysreg_write(ttbr0_el1, (uint64_t)mmu_kernel_tables());
     flush_tlb();
     irq_restore(daif);
@@ -116,13 +124,14 @@ void arch_sync_icache(void *p, size_t n)
     __asm__ volatile("dsb ish; ic iallu; dsb ish; isb" ::: "memory");
 }
 
-const char *arch_user_fault(void) { return fault; }
-uint64_t arch_user_fault_pc(void) { return fault_pc; }
+const char *arch_user_fault(void) { return ME->fault; }
+uint64_t arch_user_fault_pc(void) { return ME->fault_pc; }
 
+/* stop the program: back to arch_user_run, still holding the kernel lock */
 static void leave(frame_t *f, int reason)
 {
-    memcpy(saved, f, sizeof *f);
-    user_exit(&kctx, reason);
+    memcpy(ME->saved, f, sizeof *f);
+    user_exit(&ME->kctx, reason);
 }
 
 static const char *what(uint32_t ec)
@@ -138,14 +147,18 @@ static const char *what(uint32_t ec)
     }
 }
 
+static void back_to_program(void) { kernel_unlock(); }
+
 void user_exception(frame_t *f)
 {
-    if (!running)
+    kernel_lock();
+    if (!ME->running)
         panic("exception from EL0 with no program running");
     if (f->type == 9) {                         /* an interrupt */
         gic_handle_irq();
-        if (timer_ms() - slice_start >= slice_len)
+        if (timer_ms() - ME->slice_start >= ME->slice_len || proc_current_stopped())
             leave(f, USER_PREEMPTED);
+        back_to_program();
         return;
     }
     uint32_t ec = (f->esr >> 26) & 0x3F;
@@ -157,19 +170,21 @@ void user_exception(frame_t *f)
             leave(f, USER_BLOCKED);
         if (r == SYSCALL_EXIT)
             leave(f, USER_EXITED);
-        if (timer_ms() - slice_start >= slice_len)
+        if (timer_ms() - ME->slice_start >= ME->slice_len || proc_current_stopped())
             leave(f, USER_PREEMPTED);
+        back_to_program();
         return;
     }
     uint64_t to;
     if (ec == 0x20 && proc_exec_fault(f->elr, &to)) {
         f->x[16] = f->elr;                  /* the x64 code it wanted to run */
         f->elr = to;
+        back_to_program();
         return;
     }
     uint64_t pc = f->elr - RIBOS_USER_BASE, addr = f->far;
-    fault_pc = f->elr;
-    ksnprintf(fault, sizeof fault, "The program stopped at %s (offset %lx, address %lx, code %x).", what(ec),
+    ME->fault_pc = f->elr;
+    ksnprintf(ME->fault, sizeof ME->fault, "The program stopped at %s (offset %lx, address %lx, code %x).", what(ec),
               (unsigned long)pc, (unsigned long)addr, (unsigned)ec);
     leave(f, USER_FAULT);
 }

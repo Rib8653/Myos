@@ -32,11 +32,18 @@ static const struct { const char *title; const char *text; } topics[] = {
       "see through all the windows (Peek), and click the strip to show the desktop.\n\n"
       "The Start menu: type to search for a program or a recent document, and press Enter to open the first "
       "one found.\n\n"
-      "Internet Explorer opens web pages over plain HTTP (not https yet). Files that are not pages are saved "
-      "in Documents\\Downloads.\n\n"
-      "Windows programs: RibOS loads Windows programs (.exe) made for ARM64, with its own kernel32, user32, "
-      "gdi32 and msvcrt DLLs in C:\\Windows\\System32. Try the ones in Start > All Programs > Windows "
-      "Samples. Programs made for 32-bit x86 PCs cannot run." },
+      "Internet Explorer opens web pages over HTTP and HTTPS. HTTPS pages are encrypted, but RibOS does not "
+      "check the site's certificate, so it cannot tell you who you are really talking to. Files that are "
+      "not pages are saved in Documents\\Downloads.\n\n"
+      "Windows programs: RibOS loads Windows programs (.exe) made for ARM64, with its own DLLs in "
+      "C:\\Windows\\System32 (kernel32, user32, gdi32, msvcrt, advapi32, ws2_32, comctl32, comdlg32, winmm). "
+      "Try the ones in Start > All Programs > Windows Samples, or REGEDIT. Programs made for 32-bit x86 PCs "
+      "cannot run.\n\n"
+      "Processors: RibOS uses every processor the computer has (up to 8) to run programs at the same time. "
+      "System Information shows how many are running.\n\n"
+      "More programs: Settings, Calendar, Media Player (with an Intel HD Audio sound card), Blocks, Sudoku "
+      "and the App Catalog, which lists every program and pins them to the taskbar. Notepad opens each "
+      "document in a tab: Ctrl+N for a new one, Ctrl+W to close it." },
     { "The Start button and the taskbar",
       "Click Start, in the bottom left corner, to open the Start menu. Programs lists everything you can run; "
       "Documents lists the files you opened lately; Settings opens Control Panel; Find looks for files; "

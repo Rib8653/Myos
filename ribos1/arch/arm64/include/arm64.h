@@ -29,6 +29,8 @@ typedef struct platform_info {
     uint64_t  ecam_size;
     int       pci_bus_start, pci_bus_end;
     uint64_t  pci_mmio, pci_mmio_size;   /* 32-bit memory window for BARs */
+    int       ncpus;                /* processors the firmware describes */
+    uint64_t  cpu_mpidr[8];         /* their MPIDR affinity values */
 } platform_info_t;
 extern platform_info_t plat;
 
@@ -55,7 +57,11 @@ void user_exception(frame_t *f);         /* exceptions from programs (user.c) */
 void gic_init(void);
 void gic_enable(int intid);
 void gic_handle_irq(void);
+void gic_cpu_init(void);                 /* this processor's part of the GIC */
 void timer_irq(void);
 uint64_t timer_freq(void);
+void timer_cpu_init(void);               /* this processor's timer */
+void psci_cpu_on_call(uint64_t mpidr, uintptr_t entry, uint64_t ctx, int64_t *result);
+#define MPIDR_AFF_MASK 0xFF00FFFFFFULL
 
 #define TIMER_INTID 27              /* EL1 virtual timer (PPI 11) */

@@ -1669,10 +1669,11 @@ void wm_run(void)
         cli();
         if (!kbd_pending() && !mouse_pending() && !proc_busy()) {
             uint32_t t0 = timer_ms();
-            arch_idle();
+            cpu_idle();                         /* other processors may use the kernel meanwhile */
             idle_ms += timer_ms() - t0;
         } else {
             sti();
+            kernel_yield();
         }
     }
 }

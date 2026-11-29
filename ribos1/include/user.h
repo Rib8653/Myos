@@ -30,3 +30,8 @@ uint64_t arch_user_fault_pc(void);   /* where it happened */  /* what went wrong
 int proc_syscall(uint64_t nr, uint64_t *args);
 /* user code jumped into memory it may not run: where to go instead (x64 programs) */
 bool proc_exec_fault(uint64_t pc, uint64_t *to);
+/* several processors: run a ready program for a slice (false: none ready),
+ * wait for one, and whether the running one was ended meanwhile */
+bool proc_run_one(void);
+void proc_worker_wait(void);
+bool proc_current_stopped(void);

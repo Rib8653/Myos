@@ -28,6 +28,7 @@ static void build(void)
     add("Computer   %s", boot_info.machine);
     arch_cpu_describe(buf, sizeof buf);
     add("Processor  %s", buf);
+    add("           %d processor%s running", cpu_count(), cpu_count() == 1 ? "" : "s");
     size_t total, used;
     mm_stats(&total, &used, NULL);
     add("Memory     %u KB installed", (unsigned)boot_info.mem_kb);

@@ -40,6 +40,7 @@ void kmain(void)
             boot_info.cmdline, (unsigned)boot_info.mem_kb);
     if (boot_info.heap_end <= boot_info.heap_start + 8 * 1024 * 1024)
         panic("Not enough memory: RibOS needs at least 16 MB of RAM.");
+    kernel_lock();                              /* this processor is in the kernel */
     mm_init(boot_info.heap_start, boot_info.heap_end);
     timer_init(1000);
     sti();
@@ -75,6 +76,8 @@ void kmain(void)
     } else {
         boot_log("Network: no supported adapter");
     }
+    smp_start();
+    boot_log("Processors: %d running", cpu_count());
     boot_log("Starting the RibOS desktop...");
     splash_done();
 

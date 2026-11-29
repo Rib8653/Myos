@@ -62,7 +62,10 @@ static bool seen_memory, seen_uart, seen_rtc;
 
 static void process(node_t *n, node_t *parent)
 {
-    if (!strcmp(n->device_type, "memory") && !seen_memory) {
+    if (!strcmp(n->device_type, "cpu")) {
+        if (plat.ncpus < (int)ARRAY_SIZE(plat.cpu_mpidr))
+            plat.cpu_mpidr[plat.ncpus++] = reg_addr(n, parent, 0) & MPIDR_AFF_MASK;
+    } else if (!strcmp(n->device_type, "memory") && !seen_memory) {
         plat.mem_base = reg_addr(n, parent, 0);
         plat.mem_size = reg_size(n, parent, 0);
         seen_memory = true;

@@ -340,10 +340,14 @@ run-iso: $(ISO) $(OUT)/disk.img
 
 test: $(TARGET)
 	python3 tools/qemu-test.py --arch $(ARCH) $(TARGET) $(OUT)/test
+ifeq ($(ARCH),arm64)
+	grep -q "smp: 4 processors running" $(OUT)/test/serial.log
+endif
 
 # arm64: boot the ISO through UEFI with UTM's default devices
 test-iso: $(ISO)
 	python3 tools/qemu-test.py --arch arm64 --uefi --devices utm $(ISO) $(OUT)/test-iso
+	grep -q "smp: 4 processors running" $(OUT)/test-iso/serial.log
 
 # arm64: run Setup from the ISO onto a blank disk, then start from the disk
 # alone and log on
@@ -367,6 +371,7 @@ test-windows: $(TARGET)
 	grep -q "started Resource Demo.exe" $(OUT)/test-windows/serial.log
 	grep -q "started Common Controls.exe" $(OUT)/test-windows/serial.log
 	grep -q "started Win32 Demo.exe" $(OUT)/test-windows/serial.log
+	grep -q "started regedit.exe" $(OUT)/test-windows/serial.log
 	! grep -q "crashed" $(OUT)/test-windows/serial.log
 
 # arm64: Media Player through an HD Audio card that QEMU records to a WAV file

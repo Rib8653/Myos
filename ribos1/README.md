@@ -6,6 +6,25 @@ or any other OS. It follows the path Windows took: 1.0 had tiled windows,
 3.1 overlapping ones, 95 the taskbar and Explorer, XP user accounts and a
 graphical Setup, 7 Aero and Windows programs. **RibOS 10** adds:
 
+* **Several processors.** RibOS starts every core the VM has (up to 8) and
+  runs programs, and the threads of one program, on them side by side.
+* **A file system on the disk**, not in memory: only the list of files is
+  kept in memory, a file is read when it is opened, and saving writes only
+  what changed. Disks of many gigabytes, files of any size, all the VM's RAM.
+* **Bigger screens**: 800x600 up to 2560x1600 (Settings > System, or
+  `MODE 1920x1080` in the Command Prompt).
+* **HTTPS**: a TLS 1.3 client written from scratch (X25519, AES-128-GCM,
+  ChaCha20-Poly1305, SHA-256), used by Internet Explorer and `curl.exe`.
+* **Sound**: an Intel HD Audio driver, Media Player, and `winmm.dll`
+  (`PlaySound`, `waveOut*`, `Beep`) for Windows programs.
+* **More programs**: Settings, Calendar, Media Player, an **App Catalog**
+  (every program, by category, with Pin to taskbar), Blocks, Sudoku,
+  Notepad with **tabs**, and `regedit.exe`, `reg.exe` and `curl.exe`.
+* **Much more of Windows for programs**: threads and their locks and waits,
+  the registry, menus, dialogs and string tables from `.rc` resources,
+  combo boxes, common controls (progress bar, trackbar, status bar), the
+  Open, Save As and Colour dialogs, Winsock (`ws2_32.dll`) and `winmm.dll`.
+
 * **A kernel that runs on DLLs and EXEs.** The kernel loads its drivers from
   **`.sys` files** in `C:\Windows\System32\drivers`: PE files like Windows
   drivers, which import what they need from `ntoskrnl.exe` (the kernel's
@@ -52,6 +71,8 @@ but shares no code with it.
   `Image`. It relocates itself, sets up exception vectors, the MMU, the
   interrupt controller (GICv2 or GICv3) and the timer. Programs run in user
   mode (EL0), each in its own address space, with preemptive time slices.
+  The other processors are started through PSCI and run programs; the
+  kernel itself runs on one processor at a time (a "big kernel lock").
   On x86 it boots through Multiboot (no user-mode programs there yet).
 * **Program loader** (`kernel/proc.c`): RibOS programs (static ELF, see
   [programs/README.md](programs/README.md)) and Windows programs (PE, ARM64
@@ -64,17 +85,22 @@ but shares no code with it.
   card's driver is `virtio_net.sys` (`win32/drivers/`).
 * **Drivers (x86)**: PCI, Bochs VGA or VESA, PS/2 keyboard and mouse, IDE,
   Intel e1000, Realtek RTL8139, CMOS clock.
-* **Network stack**: Ethernet, ARP, IPv4, ICMP, UDP, **TCP**, DHCP and DNS.
-* **File system (RibFS)**: files and folders with long names, kept in memory
-  and saved to the disk after every change; deleted files wait in the Trash.
-  Setup puts it on its own GPT partition.
+* **Network stack**: Ethernet, ARP, IPv4, ICMP, UDP, **TCP**, DHCP, DNS and
+  **TLS 1.3** (`net/tls.c`, `lib/crypto.c`).
+* **Sound**: Intel HD Audio (`drivers/virt/hda.c`), 48 kHz stereo.
+* **File system (RibFS 3)**: files and folders with long names on the disk;
+  the file table is kept twice and written last, so a save that is cut off
+  leaves the old version whole. Deleted files wait in the Trash. Setup puts
+  it on its own GPT partition.
 * **Window manager**: RibOS 10, Aero, XP and Classic looks; taskbar, Start menu,
   overlapping windows, right-click menus, desktop icons, Alt+Tab, dialogs,
   wallpapers and screen savers; user accounts and a log-on screen.
-* **Programs**: Internet Explorer, Explorer, Control Panel, Find, Help,
-  Notepad, WordPad, Paint, Calculator, Clock, Sticky Notes, Snipping Tool,
-  Photo Viewer, Desktop Gadgets, Command Prompt, Task Manager, Network,
-  System Information, and the games Patience, Mines and Reversi.
+* **Programs**: Internet Explorer, Explorer, Settings, Control Panel, App
+  Catalog, Find, Help, Notepad, WordPad, Paint, Calculator, Calendar, Clock,
+  Media Player, Sticky Notes, Snipping Tool, Photo Viewer, Desktop Gadgets,
+  Command Prompt, Task Manager, Network, System Information, and the games
+  Patience, Mines, Reversi, Blocks and Sudoku. In `C:\Windows\System32`:
+  `regedit`, `reg`, `curl`, `winver`, `systeminfo`.
 
 ## Installing on a UTM virtual machine
 
@@ -95,9 +121,16 @@ installing** to use it from the CD:
    starts on the lock screen: press a key, type your password.
 
 To browse the web, keep UTM's network on its default ("Shared Network").
-Internet Explorer opens `http://` pages. It can't open secure `https://`
-pages yet, but its home page links to sites made for old browsers, such as
-FrogFind, which can also show https pages through its reader.
+Internet Explorer opens `http://` and `https://` pages (text and links; no
+pictures, scripts or style sheets).
+
+Other UTM settings worth changing:
+
+* **Processors**: Settings > System > CPU Cores, e.g. 4. RibOS uses up to 8.
+* **Sound**: Settings > Sound > add **Intel HD Audio** (`intel-hda`).
+* **Screen size**: with the display set to **virtio-gpu-pci**, RibOS can
+  change resolution itself (Settings > System > Display).
+* **Memory**: RibOS uses all of it; 1 GB or more is comfortable.
 
 ## The arm64 ISO (UTM on a Mac)
 
@@ -185,11 +218,14 @@ make test-install     # arm64: Setup onto a blank disk, then start from the disk
                       #        sign out, sign in
 make test-windows     # arm64: run the sample Windows programs and check what they print and draw
 make test-x64         # arm64: run the x64 builds of the samples through ribx64.dll
+make test-https       # arm64: Internet Explorer and curl.exe against a local TLS 1.3 server
+make test-sound       # arm64: Media Player through HD Audio, recorded and checked for the right note
 make ARCH=x86 test
 ```
 
 `tools/qemu-test.py` drives QEMU through its monitor and QMP: it types,
 moves and clicks the mouse, and saves screenshots to `build/<arch>/test*/`.
+The arm64 tests run with 4 processors.
 
 ## How it is organised
 
@@ -199,38 +235,49 @@ include/         shared headers: kernel.h, drivers.h, gui.h, net.h, fs.h, apps.h
 kernel/          kmain.c, mm.c (heap), proc.c (processes, system calls),
                  pe.c (Windows program loader), ntos.c (.sys driver loader),
                  install.c (Setup's disk work)
-lib/             string functions, printf, maths
-arch/arm64/      boot, UEFI, MMU, exceptions, user mode (user.c, user.S)
+lib/             string functions, printf, maths, crypto.c, random.c
+arch/arm64/      boot, UEFI, MMU, exceptions, user mode (user.c, user.S),
+                 the other processors (smp.c)
 arch/x86/        boot, CPU, interrupts, paging, timer
 drivers/         common/ (input, disks), virt/ (arm64 virt machine), pc/ (x86)
-net/             net.c (Ethernet/ARP/IP/ICMP/UDP), tcp.c, dhcp.c, dns.c
+net/             net.c (Ethernet/ARP/IP/ICMP/UDP), tcp.c, dhcp.c, dns.c, tls.c
 fs/              RibFS
 gui/             gfx.c (drawing, glass, shadows), wm.c (window manager), taskbar.c,
                  menu.c, startmenu.c, dialog.c, desktop.c, theme.c, logon.c,
                  setup.c, splash.c, icons.c, fonts
 apps/            the programs; registry.c lists them
 programs/        RibOS programs (ELF) and their SDK
-win32/           the Windows layer: dll/ (kernel32, user32, gdi32, msvcrt, ribx64),
-                 include/ (windows.h ...), crt/, samples/, system/ (winver,
-                 systeminfo), ddk/ (ntddk.h, ntoskrnl.def), drivers/ (virtio_net)
+win32/           the Windows layer: dll/ (kernel32, user32, gdi32, msvcrt, advapi32,
+                 ws2_32, comctl32, comdlg32, winmm, ribx64), include/ (windows.h ...),
+                 crt/, samples/, system/ (regedit, reg, curl, winver, systeminfo),
+                 ddk/ (ntddk.h, ntoskrnl.def), drivers/ (virtio_net)
 tools/           qemu-test.py, mkblob.py, mkdisk.py, font converters
 ```
 
 ## Current limits
 
-* **"Native" x64 isn't possible here**: a Mac's processor (and RibOS's arm64
-  build) is ARM64, so x64 programs are interpreted by `ribx64.dll`, which
-  is much slower than running ARM64 programs (Mandelbrot takes about ten
-  seconds). It has the common integer, SSE and SSE2 instructions, not AVX
-  or x87. 32-bit x86 programs can't run. Only part of the Windows API is
-  there (see [win32/README.md](win32/README.md)): no threads, no menus of
-  their own, no dialog resources, no COM, no DirectX.
+* **x64 programs are interpreted, not run natively.** A Mac's processor (and
+  RibOS's arm64 build) is ARM64, so `ribx64.dll` runs x64 code instruction
+  by instruction: much slower than ARM64 programs (Mandelbrot takes about
+  ten seconds). It has the common integer, SSE and SSE2 instructions, not
+  AVX or x87. 32-bit x86 programs can't run.
+* **HTTPS does not check certificates.** The connection is encrypted, but
+  RibOS doesn't verify who is at the other end, so it does not protect you
+  from someone in the middle. Internet Explorer's status bar says so. Only
+  TLS 1.3 is spoken; sites that only offer TLS 1.2 won't open.
+* **Several processors, one kernel at a time.** Programs run in parallel,
+  but system calls, drawing, files and drivers take turns behind one lock,
+  so programs that spend their time in the kernel don't get faster. The
+  desktop runs on the first processor. The x86 build uses one processor.
+* Only part of the Windows API is there (see
+  [win32/README.md](win32/README.md)): no COM, no DirectX, no tree or list
+  views, no Unicode window classes of its own. Programs are 1 GiB at most.
 * Drivers get RibOS's small kernel API, not Windows': a driver written for
   Windows has to be ported (no IRPs, no Plug and Play, no WDM).
-* Internet Explorer has no TLS (no `https`), no pictures, no JavaScript and
-  no CSS layout.
-* One CPU core; no sound.
-* RibFS keeps the whole file system in memory (up to 24 MB).
+* Internet Explorer shows text and links: no pictures, JavaScript or CSS
+  layout.
+* All users can read and change all files: accounts have passwords but no
+  file permissions.
 * x86: 32-bit only, BIOS boot, no user-mode programs.
 
 ## Credits

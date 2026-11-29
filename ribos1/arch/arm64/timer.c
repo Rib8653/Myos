@@ -18,6 +18,14 @@ void timer_init(uint32_t hz)
     gic_enable(TIMER_INTID);
 }
 
+/* another processor: the same tick, from its own timer */
+void timer_cpu_init(void)
+{
+    sysreg_write(cntv_tval_el0, interval);
+    sysreg_write(cntv_ctl_el0, 1);
+    gic_enable(TIMER_INTID);
+}
+
 void timer_irq(void)
 {
     sysreg_write(cntv_tval_el0, interval);

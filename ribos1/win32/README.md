@@ -92,11 +92,38 @@ lld-link /machine:arm64 /nodefaultlib /driver /subsystem:native /entry:DriverEnt
 ## RibOS's own programs
 
 `system/` holds Windows programs that are part of RibOS, installed in
-`C:\Windows\System32`: `winver.exe` (About RibOS) and `systeminfo.exe`.
+`C:\Windows\System32`:
+
+* `regedit.exe`: Registry Editor, a window with menus and dialogs.
+* `reg.exe`: `reg query`, `reg add`, `reg delete` from the Command Prompt.
+* `curl.exe`: fetches `http://` and `https://` addresses through Winsock.
+* `winver.exe` (About RibOS) and `systeminfo.exe`.
+
+## What the DLLs provide
+
+* `kernel32`: files, folders, memory, time, processes, **threads**
+  (`CreateThread`, `_beginthreadex`), critical sections, SRW locks, events,
+  mutexes, semaphores, `WaitForSingleObject`/`WaitForMultipleObjects`,
+  `Interlocked*`, thread-local storage, resources (`FindResource` ...),
+  `Beep`. Threads of one program run on different processors at once.
+* `user32`: windows, messages, buttons, edit fields, list boxes, combo
+  boxes, menus (from `.rc` resources or made in code, and pop-up menus),
+  accelerators, string tables, dialogs (`DialogBox*`, `CreateDialog*`),
+  message boxes, timers, the clipboard.
+* `gdi32`: drawing, text, brushes, pens, bitmaps, `BitBlt`, DIBs.
+* `advapi32`: the registry, kept in `C:\Windows\System32\config\registry.txt`.
+* `ws2_32`: Winsock TCP sockets and `getaddrinfo`/`gethostbyname`.
+* `comctl32`: progress bars, trackbars, status bars.
+* `comdlg32`: the Open, Save As and Colour dialogs.
+* `winmm`: `PlaySound`, `waveOut*`, `timeGetTime`.
+* `msvcrt`: the C library.
+
+Resources are compiled with `llvm-rc` (`make` does this for a sample with an
+`.rc` file).
 
 ## The samples
 
-`samples/` holds four programs, built by `make` with the headers in
+`samples/` holds these programs, built by `make` with the headers in
 `include/` and installed in `C:\Program Files\Windows Samples`, and built
 again for x64 into `C:\Program Files (x64)\Windows Samples`:
 
@@ -110,6 +137,15 @@ again for x64 into `C:\Program Files (x64)\Windows Samples`:
   (`W`) functions.
 * **Mandelbrot**: floating-point arithmetic, drawn with
   `SetDIBitsToDevice`; the title shows how long it took. Click to zoom.
+* **Threads**: counts primes with four threads, a critical section and
+  `WaitForMultipleObjects`, then checks the answer with one thread. On a VM
+  with several processors the threads run at the same time (the x64 build
+  takes about 6.5 seconds with 4 processors, 14.5 with one, under QEMU).
+* **Resource Demo**: a menu, accelerators, a string table and a dialog, all
+  from its `.rc` file.
+* **Common Controls**: a progress bar, trackbar, status bar and combo box,
+  and the Open and Colour dialogs.
+* **Tones**: plays a note with `PlaySound` and another with `Beep`.
 
 Run them from Start > All apps > Windows Samples (or Windows Samples (x64)),
 or type `winhello` or `snake` in the Command Prompt. For the x64 ones, type
@@ -147,13 +183,11 @@ and open its address in Internet Explorer: it is saved in
 * **32-bit x86** programs can't run; RibOS says so when you try. x64 ones
   run, slowly; the interpreter has no x87, AVX or other newer instruction
   sets.
-* **Threads**: `CreateThread` fails. Locks and events are there, but nothing
-  waits on them.
-* **Resources**: menus, dialog templates, string tables, icons and bitmaps
-  inside the `.exe` aren't read. `DialogBox` isn't there, and menus made in
-  code don't appear.
+* **Resources**: icons and bitmaps inside the `.exe` aren't read (menus,
+  dialogs, string tables and accelerators are).
 * **Exceptions**: C++ exceptions and structured exception handling end the
   program.
-* No COM, DirectX, sockets, registry, common controls (`comctl32`) or common
-  dialogs (`comdlg32`).
+* No COM, DirectX, tree views, list views, tool bars, tabs or rich edit;
+  sockets are TCP only (no UDP, no listening); HTTPS in `curl` doesn't check
+  certificates.
 * Text uses RibOS's fonts, which have only plain ASCII characters.

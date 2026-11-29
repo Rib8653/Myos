@@ -57,7 +57,7 @@ class Qemu:
                   "-monitor", "unix:%s,server,nowait" % self.sock_path,
                   "-qmp", "unix:%s,server,nowait" % self.qmp_path, "-no-reboot"]
         if arch == "arm64":
-            cmd = ["qemu-system-aarch64", "-M", machine, "-cpu", cpu, "-m", "1024" if uefi else "256",
+            cmd = ["qemu-system-aarch64", "-M", machine, "-cpu", cpu, "-m", "1024" if uefi else "256", "-smp", "4",
                    "-device", "qemu-xhci,id=usb"]
             if uefi:
                 code = next(iter(sorted(glob.glob("/usr/share/AAVMF/AAVMF_CODE.fd") +

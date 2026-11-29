@@ -97,3 +97,17 @@ void        timer_sleep(uint32_t ms);
 uint64_t    arch_cycles(void);                  /* free running counter for seeding */
 void        arch_cpu_describe(char *buf, size_t n);
 const char *arch_name(void);
+
+/* ---- several processors (arch/<arch>/smp.c) -----------------------------------
+ * Extra processors run programs side by side. The kernel itself runs on one
+ * processor at a time: whichever one enters it takes the kernel lock, and the
+ * first processor holds it whenever it is not idle. */
+#define MAX_CPUS 8
+int         cpu_id(void);                       /* 0 is the processor that started RibOS */
+int         cpu_count(void);                    /* processors running */
+void        smp_start(void);                    /* start the others (once the kernel is set up) */
+void        kernel_lock(void);
+void        kernel_unlock(void);
+void        kernel_yield(void);                 /* let another processor in, if one is waiting */
+void        cpu_idle(void);                     /* interrupts masked: wait for one, without the lock */
+void        smp_kick(void);                     /* wake idle processors: there is a program to run */

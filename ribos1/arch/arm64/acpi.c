@@ -20,6 +20,8 @@ static void parse_madt(const uint8_t *t, uint32_t len)
                 plat.gic_cpu = rd64(e + 32);
             if (!plat.gic_redist && rd64(e + 60))
                 plat.gic_redist = rd64(e + 60);
+            if (elen >= 76 && (rd32(e + 12) & 1) && plat.ncpus < (int)ARRAY_SIZE(plat.cpu_mpidr))
+                plat.cpu_mpidr[plat.ncpus++] = rd64(e + 68) & MPIDR_AFF_MASK;
         } else if (type == 0x0C && elen >= 24) {        /* GIC distributor */
             plat.gic_dist = rd64(e + 8);
             version = e[20];

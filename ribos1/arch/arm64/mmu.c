@@ -12,7 +12,7 @@
  * every access is a Device access and unaligned ones fault. */
 #include "arm64.h"
 
-static uint64_t l0_table[512] __attribute__((aligned(4096)));
+uint64_t l0_table[512] __attribute__((aligned(4096)));
 static uint64_t l1_tables[2][512] __attribute__((aligned(4096)));
 
 #define ATTR_DEVICE 0               /* MAIR index 0: Device-nGnRnE */
