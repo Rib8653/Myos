@@ -30,6 +30,7 @@ const app_t app_table[] = {
     { "Settings",     "SETTINGS.EXE", ICON_SETTINGS, "Display, colours, accounts, time and more", settings_launch, true },
     { "Blocks",       "BLOCKS.EXE",   ICON_GAMES,    "Fit the falling shapes into full rows", blocks_launch, true },
     { "Sudoku",       "SUDOKU.EXE",   ICON_GAMES,    "Fill the grid with 1 to 9",       sudoku_launch,   true },
+    { "Media Player", "MEDIAPLAYER.EXE", ICON_MUSIC, "Play music and sounds",           mediaplayer_launch, true },
 };
 const int app_count = ARRAY_SIZE(app_table);
 
@@ -96,6 +97,8 @@ window_t *app_open_file(const char *path)
         return app_run("PAINT.EXE", path);
     if (!strcasecmp(ext, ".BMP"))
         return app_run("PHOTOS.EXE", path);
+    if (!strcasecmp(ext, ".WAV"))
+        return app_run("MEDIAPLAYER.EXE", path);
     if (!strcasecmp(ext, ".HTM") || !strcasecmp(ext, ".HTML")) {
         char url[FS_PATH_MAX + 16];
         ksnprintf(url, sizeof url, "file:///%s", path);
@@ -122,6 +125,8 @@ int app_file_icon(const char *path)
     }
     if (!strcasecmp(ext, ".INI"))
         return ICON_SETTINGS;
+    if (!strcasecmp(ext, ".WAV"))
+        return ICON_MUSIC;
     if (!strcasecmp(ext, ".DLL"))
         return ICON_DLL;
     if (!strcasecmp(ext, ".HTM") || !strcasecmp(ext, ".HTML"))

@@ -73,6 +73,17 @@ uint64_t rtc_to_unix(const rtc_time_t *t);
 extern const char *const rtc_day_names[7];
 extern const char *const rtc_month_names[12];
 
+/* ---- sound: 48 kHz, 16-bit stereo frames (drivers/virt/hda.c) ---------------------------- */
+bool        sound_present(void);
+const char *sound_name(void);
+int         sound_write(const int16_t *frames, int n);  /* frames taken (fewer if the queue is full) */
+int         sound_space(void);                          /* frames that can be queued now */
+int         sound_queued(void);                         /* frames waiting to play */
+void        sound_stop(void);                           /* drop what is queued */
+void        sound_poll(void);                           /* from the event loop */
+int         sound_volume(void);                         /* 0..100 */
+void        sound_set_volume(int v);
+
 /* ---- power ---------------------------------------------------------------------------- */
 void power_reboot(void) __attribute__((noreturn));
 void power_off(void);      /* returns if the machine could not be switched off */

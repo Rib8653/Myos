@@ -1,0 +1,13 @@
+# Media Player plays its first built-in tune through the HD Audio card
+desktop
+wait 1
+key ctrl-esc
+wait 1
+keys terminal
+key ret
+wait 2
+keys mediaplayer /play
+key ret
+wait 6
+shot 140-media-player
+wait 6

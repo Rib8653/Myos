@@ -318,7 +318,7 @@ static proc_t *spawn_pe(const char *name, file_t *f, const char *args, window_t 
     arch_frame_set_reg(p->frame, 18, r.teb);        /* Windows on ARM keeps the TEB in x18 */
     p->windows = true;
     p->pe_start = r.start;
-    ribos_pe_start_t *st = (ribos_pe_start_t *)(p->mem + (r.start - RIBOS_USER_BASE));
+    ribos_pe_start_t *st = (ribos_pe_start_t *)(uintptr_t)(p->mem + (uintptr_t)(r.start - RIBOS_USER_BASE));
     if (proc_spawn_cwd)                     /* "/" then the folder: "/" alone is the top folder */
         ksnprintf(st->cwd, sizeof st->cwd, "/%s", proc_spawn_cwd);
     p->missing = r.missing;

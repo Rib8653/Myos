@@ -61,6 +61,10 @@ jobs:
         if: matrix.arch == 'arm64'
         run: make test-x64
 
+      - name: Sound test (Media Player through HD Audio, recorded by QEMU)
+        if: matrix.arch == 'arm64'
+        run: make test-sound
+
       - name: HTTPS test (Internet Explorer over TLS 1.3, against a local server)
         if: matrix.arch == 'arm64'
         run: make test-https

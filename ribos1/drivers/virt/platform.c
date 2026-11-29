@@ -10,6 +10,7 @@ void platform_init(void)
 {
     pci_init();
     virtio_scan();
+    hda_init();
 }
 
 bool display_init(fb_info_t *fb, int want_w, int want_h)

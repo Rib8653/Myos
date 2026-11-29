@@ -64,6 +64,8 @@ void kmain(void)
     proc_install_samples();
     settings_load();
     boot_log("Disk: %s", fs_disk_status());
+    if (sound_present())
+        boot_log("Sound: %s", sound_name());
     ntos_load_drivers();
     net_init();
     if (net_if) {

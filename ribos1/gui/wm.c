@@ -1629,6 +1629,7 @@ void wm_run(void)
         }
 
         net_poll();
+        sound_poll();
 
         uint32_t now = timer_ms();
         if (now - last_tick >= 100) {

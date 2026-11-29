@@ -109,7 +109,7 @@ ifeq ($(ARCH),arm64)
   WIN_SYS_FILES := $(patsubst %,$(WOUT)/drivers/%.sys,$(WIN_DRIVERS))
 endif
 
-.PHONY: all iso run run-iso test test-iso test-install test-windows test-x64 test-https clean programs
+.PHONY: all iso run run-iso test test-iso test-install test-windows test-x64 test-https test-sound clean programs
 
 all: $(TARGET)
 
@@ -365,6 +365,16 @@ test-windows: $(TARGET)
 	grep -q "started Common Controls.exe" $(OUT)/test-windows/serial.log
 	grep -q "started Win32 Demo.exe" $(OUT)/test-windows/serial.log
 	! grep -q "crashed" $(OUT)/test-windows/serial.log
+
+# arm64: Media Player through an HD Audio card that QEMU records to a WAV file
+test-sound: $(TARGET)
+	@mkdir -p $(OUT)/test-sound
+	python3 tools/qemu-test.py --arch arm64 --script tools/test-sound.txt \
+	    --qemu-arg=-audiodev --qemu-arg=wav,id=snd0,path=$(OUT)/test-sound/out.wav \
+	    --qemu-arg=-device --qemu-arg=intel-hda --qemu-arg=-device --qemu-arg=hda-output,audiodev=snd0 \
+	    $(TARGET) $(OUT)/test-sound
+	grep -q "boot: Sound: HD Audio" $(OUT)/test-sound/serial.log
+	python3 tools/check-wav.py $(OUT)/test-sound/out.wav 523.25
 
 # arm64: Internet Explorer over HTTPS, against a local TLS 1.3 server
 test-https: $(TARGET)
