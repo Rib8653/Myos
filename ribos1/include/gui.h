@@ -194,6 +194,7 @@ extern bool mouse_swap_buttons;
 extern int saver_index, saver_minutes;               /* screen saver */
 extern int tz_minutes;                               /* time zone, minutes east of UTC */
 extern bool taskbar_clock;
+extern char taskbar_pins[256];          /* "IEXPLORE.EXE,EXPLORER.EXE,..." */
 extern bool show_welcome;                            /* the Welcome screen at start-up */
 void local_time(rtc_time_t *t);                      /* the clock in the chosen time zone */
 void settings_load(void);                            /* from RIBOS.INI */

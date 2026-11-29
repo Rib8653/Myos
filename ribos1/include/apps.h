@@ -15,6 +15,8 @@ extern const app_t app_table[];
 extern const int app_count;
 
 const app_t *app_find(const char *name_or_file);
+bool taskbar_is_pinned(const app_t *a);
+void taskbar_pin(const app_t *a, bool on);      /* saved in RIBOS.INI */
 window_t    *app_run(const char *name_or_file, const char *arg);
 window_t    *app_open_file(const char *path);       /* with the program for its type */
 int          app_file_icon(const char *path);

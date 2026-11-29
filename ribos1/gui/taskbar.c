@@ -236,7 +236,6 @@ static void xp_taskbar(void)
 #define MAX_ITEMS 40
 
 
-static const char *const pinned[] = { "IEXPLORE.EXE", "EXPLORER.EXE", "TERMINAL.EXE" };
 static int thumb_item = -1;             /* the button whose window picture shows */
 static bool peeking;
 static uint32_t *thumb_buf;
@@ -245,8 +244,18 @@ static int thumb_cap;
 static void build_items(void)
 {
     nitems = 0;
-    for (unsigned k = 0; k < ARRAY_SIZE(pinned) && nitems < MAX_ITEMS; k++) {
-        const app_t *a = app_find(pinned[k]);
+    for (const char *p = taskbar_pins; *p && nitems < MAX_ITEMS;) {
+        char name[32];
+        int len = 0;
+        while (*p && *p != ',') {
+            if (len < (int)sizeof name - 1)
+                name[len++] = *p;
+            p++;
+        }
+        name[len] = 0;
+        if (*p == ',')
+            p++;
+        const app_t *a = app_find(name);
         if (!a)
             continue;
         tb_item_t it = { a, NULL, 0 };

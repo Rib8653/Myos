@@ -615,6 +615,30 @@ static int ini_int(const char *text, uint32_t size, const char *key, int def)
     return def;
 }
 
+/* the programs pinned to the taskbar, as a comma-separated list of file names */
+char taskbar_pins[256] = "IEXPLORE.EXE,EXPLORER.EXE,TERMINAL.EXE";
+
+static void ini_str(const char *text, uint32_t size, const char *key, char *out, size_t cap)
+{
+    size_t n = strlen(key);
+    const char *end = text + size;
+    for (const char *p = text; p < end;) {
+        const char *nl = memchr(p, '\n', end - p);
+        const char *le = nl ? nl : end;
+        if ((size_t)(le - p) > n && !strncasecmp(p, key, n) && p[n] == '=') {
+            size_t len = MIN((size_t)(le - p - n - 1), cap - 1);
+            memcpy(out, p + n + 1, len);
+            out[len] = 0;
+            while (len && (out[len - 1] == '\r' || out[len - 1] == ' '))
+                out[--len] = 0;
+            return;
+        }
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+}
+
 void settings_load(void)
 {
     theme_apply(0);
@@ -622,7 +646,7 @@ void settings_load(void)
     file_t *f = fs_find("RIBOS.INI");
     if (!f || !f->data)
         return;
-    char t[512];
+    char t[1024];
     uint32_t n = MIN(f->size, sizeof t - 1);
     memcpy(t, f->data, n);
     t[n] = 0;
@@ -638,20 +662,21 @@ void settings_load(void)
     mouse_swap_buttons = ini_int(t, n, "swap", 0) != 0;
     tz_minutes = CLAMP(ini_int(t, n, "zone", 0), -12 * 60, 14 * 60);
     taskbar_clock = ini_int(t, n, "clock", 1) != 0;
+    ini_str(t, n, "pins", taskbar_pins, sizeof taskbar_pins);
     show_welcome = ini_int(t, n, "welcome", 1) != 0;
 }
 
 void settings_save(void)
 {
-    char buf[480];
+    char buf[900];
     int n = ksnprintf(buf, sizeof buf,
                       "; RibOS settings, written by Control Panel\n"
                       "[display]\nwidth=%d\nheight=%d\n"
                       "[desktop]\nscheme=%d\npattern=%d\nwallpaper=%d\nsaver=%d\nsaverwait=%d\n"
-                      "[mouse]\ndoubleclick=%u\nswap=%d\n[clock]\nzone=%d\n[taskbar]\nclock=%d\n"
+                      "[mouse]\ndoubleclick=%u\nswap=%d\n[clock]\nzone=%d\n[taskbar]\nclock=%d\npins=%s\n"
                       "[start]\nwelcome=%d\n",
                       scr_w, scr_h, current_theme, current_pattern, current_wallpaper, saver_index, saver_minutes,
                       (unsigned)dblclick_ms, mouse_swap_buttons ? 1 : 0, tz_minutes, taskbar_clock ? 1 : 0,
-                      show_welcome ? 1 : 0);
+                      taskbar_pins, show_welcome ? 1 : 0);
     fs_write("RIBOS.INI", buf, n);
 }

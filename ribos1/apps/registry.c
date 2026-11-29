@@ -31,8 +31,54 @@ const app_t app_table[] = {
     { "Blocks",       "BLOCKS.EXE",   ICON_GAMES,    "Fit the falling shapes into full rows", blocks_launch, true },
     { "Sudoku",       "SUDOKU.EXE",   ICON_GAMES,    "Fill the grid with 1 to 9",       sudoku_launch,   true },
     { "Media Player", "MEDIAPLAYER.EXE", ICON_MUSIC, "Play music and sounds",           mediaplayer_launch, true },
+    { "App Catalog",  "CATALOG.EXE",  ICON_PROGRAMS, "Find, open and pin every program", catalog_launch, true },
 };
 const int app_count = ARRAY_SIZE(app_table);
+
+/* taskbar pins, kept in RIBOS.INI as a list of file names */
+bool taskbar_is_pinned(const app_t *a)
+{
+    size_t n = strlen(a->file);
+    for (const char *p = taskbar_pins; *p;) {
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len == n && !strncasecmp(p, a->file, n))
+            return true;
+        if (!e)
+            break;
+        p = e + 1;
+    }
+    return false;
+}
+
+void taskbar_pin(const app_t *a, bool on)
+{
+    char out[sizeof taskbar_pins] = "";
+    const char *p = taskbar_pins;
+    while (*p) {
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        bool drop = len == strlen(a->file) && !strncasecmp(p, a->file, len);
+        if (!drop && len && strlen(out) + len + 2 < sizeof out) {
+            if (out[0])
+                strcat(out, ",");
+            size_t o = strlen(out);
+            memcpy(out + o, p, len);
+            out[o + len] = 0;
+        }
+        if (!e)
+            break;
+        p = e + 1;
+    }
+    if (on && strlen(out) + strlen(a->file) + 2 < sizeof out) {
+        if (out[0])
+            strcat(out, ",");
+        strcat(out, a->file);
+    }
+    strlcpy(taskbar_pins, out, sizeof taskbar_pins);
+    settings_save();
+    wm_invalidate();
+}
 
 const app_t *app_find(const char *name)
 {
