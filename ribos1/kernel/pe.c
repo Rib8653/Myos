@@ -118,6 +118,9 @@ static void canonical(const char *in, char *out, size_t n)
     if (!strncmp(low, "api-ms-win-crt-", 15) || !strcmp(low, "ucrtbase.dll") || !strncmp(low, "vcruntime", 9) ||
         !strncmp(low, "msvcr", 5) || !strncmp(low, "msvcp", 5))
         strlcpy(out, "msvcrt.dll", n);
+    else if (!strncmp(low, "api-ms-win-core-registry", 24) || !strncmp(low, "api-ms-win-security", 19) ||
+             !strncmp(low, "api-ms-win-downlevel-advapi32", 29) || !strcmp(low, "cryptbase.dll"))
+        strlcpy(out, "advapi32.dll", n);
     else if (!strncmp(low, "api-ms-win-core-", 16) || !strcmp(low, "kernelbase.dll") || !strcmp(low, "ntdll.dll"))
         strlcpy(out, "kernel32.dll", n);
     else

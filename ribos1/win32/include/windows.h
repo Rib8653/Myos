@@ -28,6 +28,9 @@ extern "C" {
 #ifndef WINUSERAPI
 #define WINUSERAPI DECLSPEC_IMPORT
 #endif
+#ifndef WINADVAPI
+#define WINADVAPI DECLSPEC_IMPORT
+#endif
 #ifndef WINGDIAPI
 #define WINGDIAPI DECLSPEC_IMPORT
 #endif
@@ -199,6 +202,10 @@ typedef union { struct { DWORD LowPart; DWORD HighPart; }; ULONGLONG QuadPart; }
 #define ERROR_FILE_EXISTS      80
 #define ERROR_INVALID_PARAMETER 87
 #define ERROR_INSUFFICIENT_BUFFER 122
+#define ERROR_OUTOFMEMORY      14
+#define ERROR_MORE_DATA        234
+#define ERROR_NO_MORE_ITEMS    259
+#define ERROR_NO_TOKEN         1008
 #define ERROR_MOD_NOT_FOUND    126
 #define ERROR_PROC_NOT_FOUND   127
 #define ERROR_ALREADY_EXISTS   183
@@ -1114,6 +1121,55 @@ WINGDIAPI BOOL     WINAPI RestoreDC(HDC dc, int which);
 #endif
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show);
+
+/* ---- the registry (advapi32.dll) --------------------------------------------------- */
+typedef LONG LSTATUS;
+typedef DWORD REGSAM;
+typedef HKEY *PHKEY;
+#define HKEY_CLASSES_ROOT   ((HKEY)(ULONG_PTR)0x80000000)
+#define HKEY_CURRENT_USER   ((HKEY)(ULONG_PTR)0x80000001)
+#define HKEY_LOCAL_MACHINE  ((HKEY)(ULONG_PTR)0x80000002)
+#define HKEY_USERS          ((HKEY)(ULONG_PTR)0x80000003)
+#define HKEY_CURRENT_CONFIG ((HKEY)(ULONG_PTR)0x80000005)
+#define REG_NONE 0
+#define REG_SZ 1
+#define REG_EXPAND_SZ 2
+#define REG_BINARY 3
+#define REG_DWORD 4
+#define REG_MULTI_SZ 7
+#define REG_QWORD 11
+#define REG_OPTION_NON_VOLATILE 0
+#define REG_CREATED_NEW_KEY 1
+#define REG_OPENED_EXISTING_KEY 2
+#define KEY_QUERY_VALUE 0x0001
+#define KEY_SET_VALUE 0x0002
+#define KEY_READ 0x20019
+#define KEY_WRITE 0x20006
+#define KEY_ALL_ACCESS 0xF003F
+#define RRF_RT_ANY 0xFFFF
+WINADVAPI LSTATUS WINAPI RegOpenKeyExA(HKEY h, LPCSTR sub, DWORD opt, REGSAM sam, PHKEY out);
+WINADVAPI LSTATUS WINAPI RegOpenKeyExW(HKEY h, LPCWSTR sub, DWORD opt, REGSAM sam, PHKEY out);
+WINADVAPI LSTATUS WINAPI RegCreateKeyExA(HKEY h, LPCSTR sub, DWORD res, LPSTR cls, DWORD opt, REGSAM sam,
+                                         LPSECURITY_ATTRIBUTES sa, PHKEY out, LPDWORD disp);
+WINADVAPI LSTATUS WINAPI RegCreateKeyExW(HKEY h, LPCWSTR sub, DWORD res, LPWSTR cls, DWORD opt, REGSAM sam,
+                                         LPSECURITY_ATTRIBUTES sa, PHKEY out, LPDWORD disp);
+WINADVAPI LSTATUS WINAPI RegCloseKey(HKEY h);
+WINADVAPI LSTATUS WINAPI RegQueryValueExA(HKEY h, LPCSTR name, LPDWORD res, LPDWORD type, LPBYTE data, LPDWORD cb);
+WINADVAPI LSTATUS WINAPI RegQueryValueExW(HKEY h, LPCWSTR name, LPDWORD res, LPDWORD type, LPBYTE data, LPDWORD cb);
+WINADVAPI LSTATUS WINAPI RegSetValueExA(HKEY h, LPCSTR name, DWORD res, DWORD type, const BYTE *data, DWORD cb);
+WINADVAPI LSTATUS WINAPI RegSetValueExW(HKEY h, LPCWSTR name, DWORD res, DWORD type, const BYTE *data, DWORD cb);
+WINADVAPI LSTATUS WINAPI RegDeleteValueA(HKEY h, LPCSTR name);
+WINADVAPI LSTATUS WINAPI RegDeleteKeyA(HKEY h, LPCSTR sub);
+WINADVAPI LSTATUS WINAPI RegDeleteTreeA(HKEY h, LPCSTR sub);
+WINADVAPI LSTATUS WINAPI RegEnumKeyExA(HKEY h, DWORD index, LPSTR name, LPDWORD cch, LPDWORD res, LPSTR cls,
+                                       LPDWORD ccls, PFILETIME t);
+WINADVAPI LSTATUS WINAPI RegEnumValueA(HKEY h, DWORD index, LPSTR name, LPDWORD cch, LPDWORD res, LPDWORD type,
+                                       LPBYTE data, LPDWORD cb);
+WINADVAPI LSTATUS WINAPI RegQueryInfoKeyA(HKEY h, LPSTR cls, LPDWORD ccls, LPDWORD res, LPDWORD subkeys,
+                                          LPDWORD max_sub, LPDWORD max_cls, LPDWORD values, LPDWORD max_name,
+                                          LPDWORD max_data, LPDWORD sec, PFILETIME t);
+WINADVAPI LSTATUS WINAPI RegGetValueA(HKEY h, LPCSTR sub, LPCSTR name, DWORD flags, LPDWORD type, PVOID data, LPDWORD cb);
+WINADVAPI BOOL    WINAPI GetUserNameA(LPSTR buf, LPDWORD n);
 
 #ifdef __cplusplus
 }

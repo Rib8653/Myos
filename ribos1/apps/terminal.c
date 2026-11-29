@@ -435,7 +435,7 @@ static void start_program(window_t *w, const char *path, int argc, char **argv);
 static void execute(window_t *w, char *cmdline)
 {
     term_t *t = w->data;
-    char *argv[8];
+    char *argv[32];
     int argc = 0;
     char *redirect = NULL;
     bool append = false;
@@ -451,7 +451,7 @@ static void execute(window_t *w, char *cmdline)
             *--e = 0;
     }
     char *echo_text = NULL;
-    for (char *p = cmdline; *p && argc < 8;) {
+    for (char *p = cmdline; *p && argc < 32;) {
         while (isspace(*p))
             p++;
         if (!*p)
@@ -758,7 +758,12 @@ static void start_program(window_t *w, const char *path, int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (i > 1)
             strlcat(args, " ", sizeof args);
+        bool quote = !argv[i][0] || strchr(argv[i], ' ');      /* keep "two words" as one argument */
+        if (quote)
+            strlcat(args, "\"", sizeof args);
         strlcat(args, argv[i], sizeof args);
+        if (quote)
+            strlcat(args, "\"", sizeof args);
     }
     if (proc_spawn(path, args, w)) {
         t->job = JOB_PROGRAM;

@@ -13,6 +13,7 @@ _CRTIMP char *strcat(char *d, const char *s);
 _CRTIMP int strcmp(const char *a, const char *b);
 _CRTIMP int strncmp(const char *a, const char *b, size_t n);
 _CRTIMP int _stricmp(const char *a, const char *b);
+_CRTIMP int _strnicmp(const char *a, const char *b, size_t n);
 _CRTIMP char *strchr(const char *s, int c);
 _CRTIMP char *strrchr(const char *s, int c);
 _CRTIMP char *strstr(const char *h, const char *n);

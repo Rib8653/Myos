@@ -90,7 +90,7 @@ ifeq ($(ARCH),arm64)
                  -mno-stack-arg-probe -fno-math-errno -Wall -Wno-unused-parameter -Iwin32/include
   WIN_DLL_CFLAGS := $(WIN_CFLAGS) -Iinclude -Wno-dll-attribute-on-redeclaration -Wno-empty-body
   WOUT        := $(OUT)/win32
-  WIN_DLLS    := kernel32 gdi32 user32 msvcrt
+  WIN_DLLS    := kernel32 gdi32 user32 msvcrt advapi32
   WIN_DLL_FILES := $(patsubst %,$(WOUT)/%.dll,$(WIN_DLLS) ribx64)
   # the same samples built for x64 PCs, run by ribx64.dll
   WIN_X64_CFLAGS := $(subst aarch64-pc-windows-msvc,x86_64-pc-windows-msvc,$(WIN_CFLAGS))
@@ -177,6 +177,9 @@ $(WOUT)/user32.dll: $(WOUT)/user32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/k
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib $(WOUT)/gdi32.lib
 
 $(WOUT)/msvcrt.dll: $(WOUT)/msvcrt.o $(WOUT)/w32lib.o $(WOUT)/kernel32.dll
+	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
+
+$(WOUT)/advapi32.dll: $(WOUT)/advapi32.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll
 	$(WIN_LINK_DLL) $(filter %.o,$^) $(WOUT)/kernel32.lib
 
 $(WOUT)/ribx64.dll: $(WOUT)/ribx64.o $(WOUT)/w32lib.o $(WOUT)/w32mem.o $(WOUT)/kernel32.dll

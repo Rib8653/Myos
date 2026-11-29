@@ -9,6 +9,8 @@
 #define WINUSERAPI __declspec(dllexport)
 #elif defined(RIB_DLL_GDI32)
 #define WINGDIAPI __declspec(dllexport)
+#elif defined(RIB_DLL_ADVAPI32)
+#define WINADVAPI __declspec(dllexport)
 #endif
 #include <stdbool.h>
 #include <windows.h>
